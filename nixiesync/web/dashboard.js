@@ -4,7 +4,21 @@ document.title = "NixieSync · NIX6";
 const viewport = document.createElement("meta");
 viewport.name = "viewport";
 viewport.content = "width=device-width, initial-scale=1";
-document.head.append(viewport);
+
+// Reuse ESPHome's empty icon link for the three tubes in the header.
+const favicon = document.head.querySelector('link[rel~="icon"]') || document.createElement("link");
+favicon.rel = "icon";
+favicon.type = "image/svg+xml";
+favicon.setAttribute("sizes", "any");
+favicon.href = "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect width="32" height="32" rx="7" fill="#111b25"/>
+  <g transform="translate(2.25 0) skewX(-8)" stroke="#ffbb80" stroke-width="2.2" stroke-linejoin="round">
+    <path fill="none" d="M4 23V12a2.5 2.5 0 0 1 5 0v11z M23 23V12a2.5 2.5 0 0 1 5 0v11z"/>
+    <path fill="#794321" d="M13 27V7a3 3 0 0 1 6 0v20z"/>
+  </g>
+</svg>`);
+document.head.append(viewport, favicon);
+
 const $ = id => document.getElementById(id);
 
 // These are the UTF-8 domain/name IDs emitted by ESPHome's event stream.

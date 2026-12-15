@@ -1,0 +1,86 @@
+# Copy this file into ESPHome Device Builder. Keep credentials in secrets.yaml.
+# NixieSync · NIX6 USB bridge for ESP32-S3
+substitutions:
+  # Product defaults. The dashboard login follows the device name unless overridden.
+  device_name: nix6
+  friendly_name: NIX6
+  web_username: "${device_name}"
+
+  # ESP32-S3 build profile. Match the board and its OTA partition layout.
+  flash_size: 16MB
+  flash_mode: dio
+  flash_frequency: 40MHz
+
+  # Network time is UTC. The first dashboard visit supplies the local time zone.
+  ntp_server: "time.cloudflare.com"
+  # Local time: second minute hour day-of-month month weekday (SUN=1 to SAT=7).
+  sync_cron: "5 0 * * * *"
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  min_version: 2026.11.0
+
+esp32:
+  variant: esp32s3
+  flash_size: ${flash_size}
+  flash_mode: ${flash_mode}
+  flash_frequency: ${flash_frequency}
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_FREERTOS_HZ: "1000"
+
+# The S3's native USB pins belong to the clock. Use network logs.
+logger:
+  level: INFO
+  hardware_uart: UART0
+  baud_rate: 0
+
+usb_host:
+  id: clock_bus
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  reboot_timeout: 0s
+  power_save_mode: none
+
+api:
+  encryption:
+    key: !secret nix6_api_key
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+    encryption:
+      key: !secret nix6_api_key
+
+# Credentials stay in the device configuration.
+web_server:
+  auth:
+    type: digest
+    username: ${web_username}
+    password: !secret nix6_web_password
+
+# Fetch the stable project at build time. The S3 serves the dashboard itself.
+packages:
+  nixiesync:
+    url: &nixiesync_repo https://github.com/uiiu10/NixieSync
+    ref: &nixiesync_ref main
+    path: nixiesync
+    files:
+      - clock.yaml
+      - lighting.yaml
+      - display.yaml
+      - readings.yaml
+      - dashboard.yaml
+      - runtime.yaml
+
+external_components:
+  - source:
+      type: git
+      url: *nixiesync_repo
+      ref: *nixiesync_ref
+      path: nixiesync/components
+    components: [nixiesync_timezone]

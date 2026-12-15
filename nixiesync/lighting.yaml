@@ -1,0 +1,107 @@
+# Tube and backlight controls. Virtual outputs forward changes through the USB bridge.
+button:
+  - platform: template
+    name: "Restore automatic lighting"
+    icon: mdi:brightness-auto
+    on_press:
+      - lambda: 'if (id(route_action)) id(route_action)("AUTO");'
+    web_server:
+      sorting_group_id: group_lighting
+      sorting_weight: 3
+
+text_sensor:
+  - platform: template
+    name: "Actual LED RGB (0–31)"
+    id: actual_led
+    internal: true
+    icon: mdi:palette
+    update_interval: never
+    web_server:
+      sorting_group_id: group_lighting
+      sorting_weight: 4
+  - platform: template
+    name: "Measured tube level"
+    id: observed_level
+    internal: true
+    icon: mdi:brightness-6
+    update_interval: never
+    web_server:
+      sorting_group_id: group_lighting
+      sorting_weight: 5
+
+output:
+  - platform: template
+    id: sink_tube
+    type: float
+    write_action:
+      - lambda: '(void) state;'
+  - platform: template
+    id: sink_red
+    type: float
+    write_action:
+      - lambda: '(void) state;'
+  - platform: template
+    id: sink_green
+    type: float
+    write_action:
+      - lambda: '(void) state;'
+  - platform: template
+    id: sink_blue
+    type: float
+    write_action:
+      - lambda: '(void) state;'
+
+light:
+  - platform: monochromatic
+    id: tube_light
+    name: "Display"
+    output: sink_tube
+    default_transition_length: 0s
+    gamma_correct: 1.0
+    restore_mode: ALWAYS_OFF
+    on_state:
+      - lambda: |-
+          if (!id(mirroring_clock) && id(route_action)) id(route_action)("TUBES");
+    web_server:
+      sorting_group_id: group_lighting
+      sorting_weight: 1
+  - platform: rgb
+    id: led_light
+    name: "RGB Backlight"
+    red: sink_red
+    green: sink_green
+    blue: sink_blue
+    default_transition_length: 0s
+    gamma_correct: 1.0
+    restore_mode: ALWAYS_OFF
+    on_state:
+      - lambda: |-
+          if (!id(mirroring_clock) && id(route_action)) id(route_action)("RGB");
+    web_server:
+      sorting_group_id: group_lighting
+      sorting_weight: 2
+    effects:
+      - lambda:
+          name: "Colour cycle · 24 h"
+          update_interval: 24h
+          lambda: '(void) initial_run;'
+      - lambda:
+          name: "Colour cycle · 1 h"
+          update_interval: 24h
+          lambda: '(void) initial_run;'
+      - lambda:
+          name: "Colour cycle · 30 min"
+          update_interval: 24h
+          lambda: '(void) initial_run;'
+      - lambda:
+          name: "Colour cycle · 2 min"
+          update_interval: 24h
+          lambda: '(void) initial_run;'
+      - lambda:
+          name: "Colour cycle · 1 min"
+          update_interval: 24h
+          lambda: '(void) initial_run;'
+      - lambda:
+          name: "Colour cycle · 10 s"
+          update_interval: 24h
+          lambda: '(void) initial_run;'

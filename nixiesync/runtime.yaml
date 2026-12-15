@@ -1,0 +1,279 @@
+# USB worker and ESPHome main-loop boundary.
+globals:
+  # Only the main loop calls this handler. The worker receives value copies.
+  - id: route_action
+    type: 'std::function<void(const char *)>'
+    restore_value: no
+  - id: mirroring_clock
+    type: bool
+    initial_value: 'false'
+    restore_value: no
+  - id: request_sync
+    type: bool
+    initial_value: 'false'
+    restore_value: no
+
+interval:
+  - interval: 100ms
+    startup_delay: 1s
+    then:
+      - lambda: |-
+          // The only contact with ESPHome entities is on the main loop.
+          using namespace nixiesync;
+          static Bridge link;
+          static bool started = false;
+          static Bridge::State display;
+          // Persist a name, never a fixed offset. Stable and dev share this key.
+          static auto zone_store = esphome::global_preferences->make_preference<SavedZone>(
+              esphome::fnv1_hash("nixiesync.iana-zone.v1"));
+          auto update = [](text_sensor::TextSensor *sensor, const char *s) {
+            if (!sensor->has_state() || sensor->get_state() != s) sensor->publish_state(s);
+          };
+          if (!started) {
+            started = true;
+            id(ntp_host_name).publish_state("${ntp_server}");
+            id(bridge_version).publish_state("2.2.0 (stable)");
+            SavedZone saved{};
+            if (zone_store.load(&saved) && saved.name[sizeof(saved.name)-1] == 0)
+              clock_zone.store(find_zone(saved.name));
+            id(zone_entry).publish_state(clock_zone.load() ? clock_zone.load()->name : "pending");
+            id(clock_display).publish_state("");
+            id(last_ntp).publish_state("No sample this boot");
+            id(clock_link).publish_state(false);
+            if (id(clock_bus).is_failed() || !link.start("${ntp_server}")) {
+              id(sync_result).publish_state("S3 USB setup failed. Restart the S3");
+              ESP_LOGE("nix6", "Could not start the NIX6 USB host client");
+              return;
+            }
+          }
+          if (!link.mailbox) return;
+          link.online.store(network::is_connected());
+          if (id(request_sync)) {
+            id(request_sync) = false;
+            link.requested.store(true);
+          }
+          // These two pending light updates run on the main loop only. Coalesce sliders.
+          using Req = Controls::Request;
+          static Req dimmer[2];
+          static int64_t defer_until[2]{};
+          static int64_t mirror_after = 0;
+          if (!id(route_action)) {
+            id(route_action) = [](const char *name) {
+              using C = Controls;
+              if (!strncmp(name,"~z",2)) {
+                // First successful, authenticated provisioning wins, even if
+                // another browser has a different locale or is travelling.
+                if (clock_zone.load()) {
+                  id(zone_entry).publish_state(clock_zone.load()->name);
+                  return;
+                }
+                const auto *zone = find_zone(name+2);
+                if (!zone) {
+                  id(zone_entry).publish_state("unsupported");
+                  return;
+                }
+                SavedZone data{};
+                snprintf(data.name, sizeof(data.name), "%s", zone->name);
+                if (!zone_store.save(&data) || !esphome::global_preferences->sync()) {
+                  id(zone_entry).publish_state("storage-error");
+                  return;
+                }
+                clock_zone.store(zone);
+                id(zone_entry).publish_state(zone->name);
+                return;
+              }
+              Req q;
+              if (!strncmp(name,"~d",2)) {
+                if (!strcmp(name+2,"watch")) {
+                  link.watch_clock.store(true);
+                  return;
+                }
+                if (!q.format.parse(name+2)) return;
+                q.op = C::FORMAT;
+                q.session = display.session;
+                if (display.connected && link.submit(q)) return;
+                auto failure = display.face;
+                failure.reply = q.format.id;
+                failure.result(false, "Bridge unavailable. No change sent.");
+                char msg[224];
+                failure.json(msg, sizeof(msg), display.session, -1);
+                id(clock_display).publish_state(msg);
+                return;
+              }
+              if (!display.connected) {
+                id(command_result).publish_state("Clock disconnected · action discarded");
+                return;
+              }
+              q.session = display.session;
+              if (!strcmp(name,"TUBES") || !strcmp(name,"RGB")) {
+                const int channel = !strcmp(name,"RGB") ? 1 : 0;
+                q.op = channel ? C::RGB : C::TUBES;
+                auto *lamp = channel ? id(led_light) : id(tube_light);
+                const auto &color = lamp->remote_values;
+                q.on = color.is_on();
+                if (channel) {
+                  float brightness = color.get_brightness();
+                  float ratio = brightness * color.get_color_brightness();
+                  q.level = C::channel(brightness);
+                  if (!q.level && q.on) q.level=1;
+                  q.r = C::channel(color.get_red()*ratio);
+                  q.g = C::channel(color.get_green()*ratio);
+                  q.b = C::channel(color.get_blue()*ratio);
+                  q.effect = uint8_t(lamp->get_current_effect_index());
+                } else {
+                  int value = int(color.get_brightness()*8.0f + 0.5f);
+                  q.level = value < 1 ? 0 : value > 8 ? 7 : value-1;
+                }
+                dimmer[channel] = q;
+                defer_until[channel] = NixUSB::ms()+180;
+                mirror_after = NixUSB::ms()+480;
+                return;
+              }
+              if (!strcmp(name,"SHOW")) {
+                q.op = C::SHOW;
+                if (!C::parse_number(id(clock_digits).state, int(id(hold_seconds).state), q)) {
+                  id(command_result).publish_state("Use 1–6 digits or 1234.56 and a duration of 0 or 2–254");
+                  return;
+                }
+              } else if (!strcmp(name,"START")) {
+                q.op = C::START;
+                if (!C::parse_timer(id(timer_input).state, q)) {
+                  id(command_result).publish_state("Enter 00:00:01 to 99:59:59, MM:SS or seconds");
+                  return;
+                }
+              } else if (!strcmp(name,"AUTO")) {
+                q.op = C::AUTO;
+                defer_until[0] = defer_until[1] = 0;
+                mirror_after = NixUSB::ms()+250;
+              } else if (!strcmp(name,"DATE")) q.op = C::DATE;
+              else if (!strcmp(name,"TEMP")) q.op = C::TEMP;
+              else if (!strcmp(name,"CLEAR")) q.op = C::CLEAR;
+              else if (!strcmp(name,"PAUSE")) q.op = C::PAUSE;
+              else if (!strcmp(name,"RESUME")) q.op = C::RESUME;
+              else if (!strcmp(name,"STOP")) q.op = C::STOP;
+              else if (!strcmp(name,"BEEP")) q.op = C::BEEP;
+              else if (!strcmp(name,"SAMPLE")) q.op = C::SAMPLE;
+              else if (!strcmp(name,"LIVE")) q.op = C::LIVE;
+              else return;
+              if (!link.submit(q)) id(command_result).publish_state("Queue full · action discarded");
+              else id(command_result).publish_state("Waiting for a reply");
+            };
+          }
+          for (int i=0; i<2; ++i) {
+            if (defer_until[i] && NixUSB::ms() >= defer_until[i]) {
+              defer_until[i] = 0;
+              if (display.connected && dimmer[i].session == display.session) {
+                if (!link.submit(dimmer[i])) id(command_result).publish_state("Queue full · action discarded");
+                else id(command_result).publish_state("Waiting for a reply");
+              }
+            }
+          }
+
+          Bridge::State incoming;
+          if (xQueueReceive(link.mailbox, &incoming, 0) == pdTRUE) {
+            if (incoming.connected != display.connected) {
+              id(clock_link).publish_state(incoming.connected);
+              ESP_LOGI("nix6", "Clock %s", incoming.connected ? "connected" : "disconnected");
+            }
+            if (strcmp(incoming.result, display.result) != 0)
+              ESP_LOGI("nix6", "%s", incoming.result);
+            update(id(hw_version), incoming.hardware);
+            update(id(fw_version), incoming.firmware);
+            update(id(ntp_result), incoming.network);
+            update(id(sync_result), incoming.result);
+            char buf[44];
+            if (incoming.sampled_at && incoming.sampled_at != display.sampled_at) {
+              Plan::stamp(incoming.sampled_at, buf, sizeof(buf));
+              update(id(last_ntp), buf);
+            }
+            if (incoming.verified_at && incoming.verified_at != display.verified_at) {
+              Plan::stamp(incoming.verified_at, buf, sizeof(buf));
+              update(id(last_verified), buf);
+              ESP_LOGI("nix6", "NIX6 verified %s, all seven options preserved", buf);
+            }
+            bool session_changed = incoming.session != display.session;
+            char face[224];
+            incoming.face.json(face, sizeof(face), incoming.session,
+                               incoming.power_known ? int(incoming.awake) : -1);
+            update(id(clock_display),incoming.connected ? face : "");
+            if (session_changed) {
+              defer_until[0] = defer_until[1] = mirror_after = 0;
+              update(id(actual_led),"-");
+              update(id(observed_level),"-");
+            }
+            if (session_changed || incoming.receipt != display.receipt) {
+              update(id(command_result),incoming.action);
+              if (!session_changed) ESP_LOGI("nix6","%s",incoming.action);
+            }
+            update(id(last_timer),incoming.timer);
+            update(id(readout_status),incoming.measure);
+            update(id(observed_power),!incoming.connected ? "-" : incoming.awake ? "On" : "Off");
+            if (session_changed || incoming.sample_rev != display.sample_rev) {
+              const auto &m = incoming.meter;
+              auto value = [](sensor::Sensor *sensor, float number) {
+                if (!sensor->has_state() || sensor->state != number) sensor->publish_state(number);
+              };
+              if (!m.valid) {
+                if (display.meter.valid) {
+                  value(id(clock_temp),NAN);
+                  value(id(als_percent),NAN);
+                  value(id(als_mv),NAN);
+                  value(id(raw_display),NAN);
+                  id(is_night).invalidate_state();
+                }
+                update(id(actual_led),"-");
+                update(id(observed_level),"-");
+              } else {
+                value(id(clock_temp),m.temperature/1000.0f);
+                value(id(als_percent),m.mv >= 2400 ? 100.0f : m.mv/24.0f);
+                value(id(als_mv),m.mv/1000.0f);
+                value(id(raw_display),m.on_time);
+                if (!id(is_night).has_state() || id(is_night).state != m.night)
+                  id(is_night).publish_state(m.night);
+                char live_buf[48];
+                snprintf(live_buf,sizeof(live_buf),"%d / 8",int(m.level+1));
+                update(id(observed_level),incoming.awake ? live_buf : "Off");
+                if (m.rgb_valid) {
+                  snprintf(live_buf,sizeof(live_buf),"%d, %d, %d",int(m.red),int(m.green),int(m.blue));
+                  update(id(actual_led),live_buf);
+                } else update(id(actual_led),"No 5-bit RGB data");
+                // Light calls publish to Home Assistant, guarded against queueing a USB write.
+                if (incoming.connected && NixUSB::ms() >= mirror_after) {
+                  id(mirroring_clock) = true;
+                  const auto &tube = id(tube_light).remote_values;
+                  float level = (m.level+1)/8.0f;
+                  if (tube.is_on()!=incoming.awake || (incoming.awake && fabsf(tube.get_brightness()-level)>0.002f)) {
+                    auto power_call = id(tube_light).make_call();
+                    if (incoming.awake) power_call.set_brightness(level);
+                    power_call.set_state(incoming.awake).set_save(false).perform();
+                  }
+                  if (m.rgb_valid) {
+                    uint8_t maximum = std::max(m.red,std::max(m.green,m.blue));
+                    uint32_t effect = incoming.manual_effect >= 0 ?
+                                      unsigned(incoming.manual_effect) : unsigned(incoming.lamps.cycle);
+                    bool lit = maximum > 0 || effect > 0;
+                    const auto &led = id(led_light).remote_values;
+                    float br = maximum/31.0f;
+                    float factor = maximum ? 1.0f/maximum : 0;
+                    float red = m.red*factor, green=m.green*factor, blue=m.blue*factor;
+                    bool static_change = maximum && effect==0 &&
+                       (fabsf(led.get_red()-red)>0.004f || fabsf(led.get_green()-green)>0.004f ||
+                        fabsf(led.get_blue()-blue)>0.004f || fabsf(led.get_brightness()-br)>0.004f);
+                    if (led.is_on()!=lit || static_change || id(led_light).get_current_effect_index()!=effect) {
+                      auto color_call=id(led_light).make_call();
+                      if (maximum && !effect) {
+                        color_call.set_rgb(red,green,blue).set_color_brightness(1.0f).set_brightness(br);
+                      } else if (effect && incoming.lamps.known) {
+                        uint8_t scale = incoming.lamps.presets[0] >> 3;
+                        if (scale) color_call.set_brightness(scale/31.0f);
+                      }
+                      if (effect != id(led_light).get_current_effect_index()) color_call.set_effect(effect);
+                      color_call.set_state(lit).set_save(false).perform();
+                    }
+                  }
+                  id(mirroring_clock) = false;
+                }
+              }
+            }
+            display = incoming;
+          }

@@ -1,0 +1,126 @@
+# Temporary display overrides, countdown and buzzer.
+button:
+  - platform: template
+    name: "Show date"
+    icon: mdi:calendar
+    on_press:
+      - lambda: 'if (id(route_action)) id(route_action)("DATE");'
+    web_server:
+      sorting_group_id: group_show
+      sorting_weight: 1
+  - platform: template
+    name: "Show temperature"
+    icon: mdi:thermometer
+    on_press:
+      - lambda: 'if (id(route_action)) id(route_action)("TEMP");'
+    web_server:
+      sorting_group_id: group_show
+      sorting_weight: 2
+  - platform: template
+    name: "Show number"
+    icon: mdi:numeric
+    on_press:
+      - lambda: 'if (id(route_action)) id(route_action)("SHOW");'
+    web_server:
+      sorting_group_id: group_show
+      sorting_weight: 5
+  - platform: template
+    name: "Clear display override"
+    icon: mdi:close-circle-outline
+    on_press:
+      - lambda: 'if (id(route_action)) id(route_action)("CLEAR");'
+    web_server:
+      sorting_group_id: group_show
+      sorting_weight: 6
+  - platform: template
+    name: "Start timer"
+    icon: mdi:play
+    on_press:
+      - lambda: 'if (id(route_action)) id(route_action)("START");'
+    web_server:
+      sorting_group_id: group_count
+      sorting_weight: 2
+  - platform: template
+    name: "Pause timer"
+    icon: mdi:pause
+    on_press:
+      - lambda: 'if (id(route_action)) id(route_action)("PAUSE");'
+    web_server:
+      sorting_group_id: group_count
+      sorting_weight: 3
+  - platform: template
+    name: "Resume timer"
+    icon: mdi:play-pause
+    on_press:
+      - lambda: 'if (id(route_action)) id(route_action)("RESUME");'
+    web_server:
+      sorting_group_id: group_count
+      sorting_weight: 4
+  - platform: template
+    name: "Stop timer"
+    icon: mdi:stop
+    on_press:
+      - lambda: 'if (id(route_action)) id(route_action)("STOP");'
+    web_server:
+      sorting_group_id: group_count
+      sorting_weight: 5
+  - platform: template
+    name: "Test buzzer"
+    icon: mdi:bell-outline
+    on_press:
+      - lambda: 'if (id(route_action)) id(route_action)("BEEP");'
+    web_server:
+      sorting_group_id: group_count
+      sorting_weight: 7
+
+text_sensor:
+  - platform: template
+    name: "Timer at last reply"
+    id: last_timer
+    icon: mdi:timer-outline
+    update_interval: never
+    web_server:
+      sorting_group_id: group_count
+      sorting_weight: 6
+
+text:
+  - platform: template
+    id: clock_digits
+    name: "Display number"
+    icon: mdi:numeric
+    mode: text
+    optimistic: true
+    min_length: 1
+    max_length: 7
+    initial_value: "123456"
+    web_server:
+      sorting_group_id: group_show
+      sorting_weight: 3
+  - platform: template
+    id: timer_input
+    name: "Timer duration (HH:MM:SS)"
+    icon: mdi:timer-outline
+    mode: text
+    optimistic: true
+    min_length: 1
+    max_length: 8
+    initial_value: "00:00:10"
+    web_server:
+      sorting_group_id: group_count
+      sorting_weight: 1
+
+number:
+  - platform: template
+    id: hold_seconds
+    name: "Display seconds (0 holds, 2–254 timed)"
+    icon: mdi:timer-sand
+    mode: box
+    optimistic: true
+    min_value: 0
+    max_value: 254
+    initial_value: 5
+    step: 1
+    unit_of_measurement: s
+    web_server:
+      sorting_group_id: group_show
+      sorting_weight: 4

@@ -1,0 +1,115 @@
+# The USB headers are bundled with this Git package.
+esphome:
+  includes:
+    - driver
+
+# Time, synchronisation and USB link state.
+nixiesync_timezone:
+  cron: ${sync_cron}
+
+text:
+  # Only the first local dashboard supplies a zone. It is retained on the S3.
+  - platform: template
+    id: zone_entry
+    name: "Time zone"
+    internal: true
+    mode: text
+    min_length: 1
+    max_length: 63
+    update_interval: never
+    set_action:
+      - lambda: |-
+          if (id(route_action) && x.size() == strlen(x.c_str()))
+            id(route_action)(("~z" + x).c_str());
+  - platform: template
+    name: "Clock display request"
+    internal: true
+    mode: text
+    min_length: 5
+    max_length: 18
+    update_interval: never
+    set_action:
+      - lambda: |-
+          if (id(route_action) && x.size() == strlen(x.c_str()))
+            id(route_action)(("~d" + x).c_str());
+
+button:
+  - platform: template
+    name: "Sync Now"
+    icon: mdi:clock-check-outline
+    on_press:
+      - lambda: 'id(request_sync) = true;'
+    web_server:
+      sorting_group_id: group_clock
+      sorting_weight: 4
+
+binary_sensor:
+  - platform: template
+    id: clock_link
+    name: "Clock Connected"
+    device_class: connectivity
+    entity_category: diagnostic
+    web_server:
+      sorting_group_id: group_clock
+      sorting_weight: 1
+
+text_sensor:
+  - platform: template
+    name: "Last clock action"
+    id: command_result
+    icon: mdi:check-circle-outline
+    update_interval: never
+    web_server:
+      sorting_group_id: group_clock
+      sorting_weight: 5
+  - platform: template
+    id: clock_display
+    name: "Clock display"
+    icon: mdi:clock-outline
+    internal: true
+    update_interval: never
+    web_server:
+      sorting_group_id: group_clock
+      sorting_weight: 0
+  - platform: template
+    id: sync_result
+    name: "Clock status"
+    icon: mdi:information-outline
+    internal: true
+    update_interval: never
+    web_server:
+      sorting_group_id: group_clock
+      sorting_weight: 2
+  # Text preserves exact seconds. The value comes from the NIX6 readback.
+  - platform: template
+    id: last_verified
+    name: "Last Successful Sync"
+    icon: mdi:clock-check-outline
+    update_interval: never
+    web_server:
+      sorting_group_id: group_clock
+      sorting_weight: 3
+  - platform: template
+    id: ntp_host_name
+    name: "NTP server"
+    internal: true
+    update_interval: never
+    web_server:
+      sorting_group_id: group_network
+      sorting_weight: 1
+  - platform: template
+    id: ntp_result
+    name: "NTP status"
+    internal: true
+    update_interval: never
+    web_server:
+      sorting_group_id: group_network
+      sorting_weight: 2
+  - platform: template
+    id: last_ntp
+    name: "Last NTP sample"
+    internal: true
+    update_interval: never
+    web_server:
+      sorting_group_id: group_network
+      sorting_weight: 3

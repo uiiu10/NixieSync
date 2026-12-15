@@ -1,0 +1,36 @@
+# ESPHome embeds these assets from the Git package into the firmware.
+web_server:
+  port: 80
+  version: 3
+  local: false
+  js_url: ""
+  css_url: ""
+  js_include: web/dashboard.js
+  css_include: web/dashboard.css
+  log: false
+  include_internal: true
+  sorting_groups:
+    - id: group_clock
+      name: Clock
+      sorting_weight: 10
+    - id: group_lighting
+      name: Lighting
+      sorting_weight: 20
+    - id: group_readings
+      name: Live readings
+      sorting_weight: 30
+    - id: group_show
+      name: Display override
+      sorting_weight: 40
+    - id: group_count
+      name: Countdown
+      sorting_weight: 50
+    - id: group_diag
+      name: Diagnostics
+      sorting_weight: 60
+    - id: group_network
+      name: Network time
+      sorting_weight: 70
+    - id: group_system
+      name: Device
+      sorting_weight: 80

@@ -1,0 +1,132 @@
+# Live measurements, device information and bridge diagnostics.
+button:
+  - platform: template
+    name: "Refresh readings"
+    icon: mdi:refresh
+    on_press:
+      - lambda: 'if (id(route_action)) id(route_action)("SAMPLE");'
+    web_server:
+      sorting_group_id: group_readings
+      sorting_weight: 6
+  - platform: template
+    name: "Live readings for 60 seconds"
+    internal: true
+    icon: mdi:speedometer
+    on_press:
+      - lambda: 'if (id(route_action)) id(route_action)("LIVE");'
+    web_server:
+      sorting_group_id: group_readings
+      sorting_weight: 7
+  - platform: restart
+    name: "Restart S3"
+    internal: true
+    web_server:
+      sorting_group_id: group_system
+      sorting_weight: 5
+
+binary_sensor:
+  - platform: template
+    name: "Night Mode"
+    id: is_night
+    icon: mdi:weather-night
+    web_server:
+      sorting_group_id: group_readings
+      sorting_weight: 3
+
+text_sensor:
+  - platform: template
+    name: "Readings status"
+    id: readout_status
+    internal: true
+    icon: mdi:pulse
+    update_interval: never
+    web_server:
+      sorting_group_id: group_readings
+      sorting_weight: 5
+  - platform: template
+    name: "Display power"
+    id: observed_power
+    internal: true
+    icon: mdi:power
+    update_interval: never
+    web_server:
+      sorting_group_id: group_diag
+      sorting_weight: 1
+  - platform: template
+    id: hw_version
+    name: "Hardware Revision"
+    entity_category: diagnostic
+    update_interval: never
+    web_server:
+      sorting_group_id: group_system
+      sorting_weight: 1
+  - platform: template
+    id: fw_version
+    name: "Firmware Version"
+    entity_category: diagnostic
+    update_interval: never
+    web_server:
+      sorting_group_id: group_system
+      sorting_weight: 2
+  - platform: wifi_info
+    ip_address:
+      name: "S3 IP address"
+      internal: true
+      web_server:
+        sorting_group_id: group_system
+        sorting_weight: 3
+  - platform: template
+    id: bridge_version
+    name: "Bridge version"
+    internal: true
+    update_interval: never
+    web_server:
+      sorting_group_id: group_system
+      sorting_weight: 4
+
+sensor:
+  - platform: template
+    name: "Temperature"
+    id: clock_temp
+    icon: mdi:thermometer
+    update_interval: never
+    device_class: temperature
+    unit_of_measurement: "°C"
+    accuracy_decimals: 2
+    state_class: measurement
+    web_server:
+      sorting_group_id: group_readings
+      sorting_weight: 1
+  - platform: template
+    name: "Ambient Light"
+    id: als_percent
+    icon: mdi:brightness-5
+    update_interval: never
+    unit_of_measurement: "%"
+    accuracy_decimals: 1
+    state_class: measurement
+    web_server:
+      sorting_group_id: group_readings
+      sorting_weight: 2
+  - platform: template
+    name: "Light sensor voltage"
+    id: als_mv
+    internal: true
+    icon: mdi:flash
+    update_interval: never
+    device_class: voltage
+    unit_of_measurement: "V"
+    accuracy_decimals: 3
+    web_server:
+      sorting_group_id: group_diag
+      sorting_weight: 2
+  - platform: template
+    name: "Tube on-time count"
+    id: raw_display
+    internal: true
+    icon: mdi:counter
+    update_interval: never
+    accuracy_decimals: 0
+    web_server:
+      sorting_group_id: group_diag
+      sorting_weight: 3

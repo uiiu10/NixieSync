@@ -44,6 +44,42 @@ inline const ZonePeriod *zone_at(time_t utc) {
 
 struct Protocol {
   enum { NIX_FRAME = 64, NIX_INFO = 0x10, NIX_READ = 0x02, NIX_SET = 0x01 };
+  // A valid rejection means the clock processed the packet as an error.
+  // A missing or damaged reply leaves the outcome of a write unknown.
+  static const char *rejection(uint8_t code) {
+    switch (code) {
+      case 1: return "Clock rejected the checksum.";
+      case 2: return "Command not supported by this clock.";
+      case 3: return "Clock rejected the parameters.";
+      case 4: return "Clock reported a hardware or transfer error.";
+      case 5: return "Clock rejected the flash address.";
+      case 6: return "Clock busy.";
+      default: return "Clock rejected the command.";
+    }
+  }
+  static bool save_error(const uint8_t *ack) {
+    // An erase alone does not indicate failure.
+    return (ack[3] & 0x0e) != 0;
+  }
+  static bool reply_matches(const uint8_t *request, const uint8_t *reply) {
+    if (reply[0] != request[0]) return false;
+    // Timer replies carry the counter here. Some time-only acknowledgements
+    // use the original time/set command's zero subcommand.
+    return request[0] == 0x20 || reply[1] == request[1] ||
+           (request[0] == NIX_SET && request[1] == 1 && reply[1] == 0);
+  }
+  struct DisplayStatus {
+    bool known = false, awake = false, blanked = false, throttled = false;
+
+    void observe(const uint8_t *info) {
+      const uint8_t supply = info[8];
+      const bool disabled = supply & 0x81;  // Timer or disabled supply.
+      known = disabled || !(supply & 0x60);  // Ignore start-up transients.
+      awake = known && !disabled;
+      blanked = (info[44] & 0x3f) == 0x3f;  // All six digits, excluding colons.
+      throttled = info[45] != 0;
+    }
+  };
   static uint16_t packet_crc(const uint8_t *data)
   {
       uint16_t crc = 0xffff;

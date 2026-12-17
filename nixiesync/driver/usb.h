@@ -17,7 +17,7 @@ struct NixUSB : Protocol {
   usb_device_handle_t dev = nullptr;
   usb_transfer_t *tr = nullptr;
   bool gone = false;
-  bool awake = false;
+  DisplayStatus power{};
   uint8_t rejected = 0;
   bool completed = false;
   char hardware[8] = "-";
@@ -81,12 +81,17 @@ struct NixUSB : Protocol {
     if (!packet(0x01, tx)) return false;
     vTaskDelay(pdMS_TO_TICKS(2));
     if (!packet(0x81,rx) || !nix_valid_packet(rx)) return false;
-    if (rx[0]==0xFF && rx[1]==tx[0]) rejected=rx[2];
-    return rx[0]==tx[0];
+    if (rx[0] == 0xff && rx[1] == tx[0]) rejected = rx[2] ? rx[2] : 0xff;
+    return reply_matches(tx, rx);
   }
   bool read_command(uint8_t op, uint8_t *out) {
     uint8_t tx[NIX_FRAME];
     nix_read_packet(tx, op);
+    if (exchange(tx, out)) return true;
+    // One bounded retry for a transient negative reply to a read. Never
+    // retry a command that could change the clock or clear a pending timer.
+    if (gone || (rejected != 1 && rejected != 4)) return false;
+    vTaskDelay(pdMS_TO_TICKS(2));
     return exchange(tx, out);
   }
   static bool endpoints(const usb_config_desc_t *cfg) {
@@ -137,7 +142,7 @@ struct NixUSB : Protocol {
       gone = false;
       uint8_t info[NIX_FRAME];
       if (read_command(NIX_INFO, info) && nix_application(info)) {
-        awake = !(info[8] & 1);
+        power.observe(info);
         snprintf(hardware, sizeof(hardware), "%c%d", 'A' + (info[6] >> 4), info[6] & 15);
         snprintf(firmware, sizeof(firmware), "v%d.%d", 1 + (info[7] >> 6), info[7] & 63);
         return true;

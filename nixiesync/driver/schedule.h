@@ -26,6 +26,7 @@ struct Plan : Controls {
   time_t write_at = 0;
   bool ntp_due = true;
   bool blocked = false;
+  uint8_t sync_options = 0, sync_save = 0;
   int retry_s = 15;
   int64_t next_query_ms = 0;
 
@@ -81,9 +82,13 @@ struct Plan : Controls {
   // Result is the exact second returned by the clock or zero on failure.
   time_t confirm(const uint8_t *before, const uint8_t *ack, const uint8_t *after,
                  int64_t sent_us, int64_t elapsed_us) {
-    if (!nix_valid_packet(ack) || ack[0] != NIX_SET || !(ack[2] & 1) ||
+    if (!nix_valid_packet(ack) || ack[0] != NIX_SET || ack[1] > 1 || !(ack[2] & 1) ||
         !nix_valid_packet(after) || after[0] != NIX_READ) return 0;
     if (!nix_options_match(before, after)) { blocked = true; return 0; }
+    // Verify the RTC independently. Extra status flags deserve a warning,
+    // never a second time write to resolve an ambiguous settings result.
+    sync_options = ack[2] & 0x0e;
+    sync_save = ack[3] & 0x0f;
     const time_t sent = sent_us / 1000000;
     int ticks = (sent_us % 1000000 + elapsed_us) / 1000000 + 1;
     for (int i = 0; i <= ticks && i <= 5; ++i) {

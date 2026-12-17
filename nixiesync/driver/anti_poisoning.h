@@ -10,8 +10,8 @@ namespace nixiesync {
 // byte 5. 0x06 sends it in byte 4. Byte 3 requests continuous operation.
 struct AntiPoisoning : Protocol {
   struct Settings {
-    uint8_t flags = 0, night = 0;
-    bool known = false;
+    uint8_t flags = 0, night = 0, other_options = 0;
+    bool known = false, running = false;
 
     bool enabled() const { return flags & 1; }
     bool operator==(const Settings &other) const {
@@ -40,9 +40,11 @@ struct AntiPoisoning : Protocol {
     }
     bool decode(const uint8_t *reply) {
       known = false;
-      if (reply[0] != 0x07 || !nix_valid_packet(reply)) return false;
+      if (reply[0] != 0x07 || reply[1] != 0 || !nix_valid_packet(reply)) return false;
       flags = reply[2];
+      running = (reply[4] & 1) != 0;
       night = (reply[5] >> 2) & 3;
+      other_options = reply[5] & 0xf3;
       known = (flags >> 6) < 3 && night < 3;
       return known;
     }
@@ -52,7 +54,7 @@ struct AntiPoisoning : Protocol {
       frame[0] = 0x06;
       frame[2] = flags;
       frame[3] = continuous ? 1 : 0;
-      frame[4] = night << 2;
+      frame[4] = other_options | (night << 2);
       finish(frame);
       return true;
     }
@@ -114,23 +116,29 @@ struct AntiPoisoning : Protocol {
     template<class USB> bool execute(USB &bus, const Command &cmd, unsigned session, bool blocked) {
       id = cmd.id;
       if (cmd.action == 'R') {
-        if (!read(bus)) return result(false, "Could not read anti-poisoning settings.");
+        if (!read(bus)) return result(false, bus.rejected ? rejection(bus.rejected) :
+                                       "Could not read anti-poisoning settings.");
+        stop_pending = current.running;
         return result(true, "");
       }
       if (session != cmd.session) return result(false, "USB connection changed. Reopen the panel.");
       if (blocked) return result(false, "Clock writes are paused.");
       const bool start = cmd.action == 'G', stop = cmd.action == 'S';
       if (!start && !stop && cmd.action != 'A') return result(false, "Invalid request.");
-      if (stop_pending != stop)
-        return result(false, stop ? "No pending manual run." : "Stop the manual run first.");
-
       // Re-read immediately before any write. Stop always uses the clock's
       // current settings, including changes made since the run was started.
-      if (!read(bus)) return result(false, "Settings unavailable. No command sent.");
+      if (!read(bus)) return result(false, bus.rejected ? rejection(bus.rejected) :
+                                     "Settings unavailable. No command sent.");
+      if (current.running) stop_pending = true;
+      if (stop_pending != stop)
+        return result(false, stop ? "No pending manual run." : "Stop the manual run first.");
       if (!stop && !(cmd.expected == current))
         return result(false, "Settings changed on the clock. Review the refreshed values.");
       Settings target = cmd.action == 'A' ? cmd.desired : current;
       if (cmd.action == 'A' && current == target) return result(true, "Settings already match.");
+      // The form owns only the two night-mode bits. Always use the freshest
+      // values of the other options sharing this byte, even for Run and Stop.
+      target.other_options = current.other_options;
       uint8_t tx[NIX_FRAME], rx[NIX_FRAME];
       if (!target.encode(tx, start)) return result(false, "Invalid anti-poisoning settings.");
       // One write per gesture. A lost reply could mean a run did start.
@@ -139,18 +147,20 @@ struct AntiPoisoning : Protocol {
       if (start && !rejected) stop_pending = true;
       const bool accepted = ack && (rx[2] & 1);
       current = Settings{};
-      const bool verified = !bus.gone && read(bus) && current == target;
-      if (rejected) return result(false, rejected == 6 ? "Clock busy." : "Clock rejected the command.");
+      const bool observed = !bus.gone && read(bus);
+      // A lost reply must leave a way to stop a possible continuous run.
+      if (observed) stop_pending = current.running || (start && !rejected);
+      if (rejected) return result(false, rejection(rejected));
       if (!ack) return result(false, "No valid reply. The command was not repeated.");
-      if (!verified) return result(false, "Could not verify the settings. Check the clock.");
-      // 0x07 reports configuration, not a reliable continuous-run status.
-      // Run and Stop use the same options with a different manual-run bit.
-      if (start) return result(true, "Run Now acknowledged. Select Stop to finish.");
-      if (stop) {
-        stop_pending = false;
-        return result(true, "Stop acknowledged.");
-      }
+      if (save_error(rx)) return result(false, "Clock reported a settings save error.");
       if (!accepted) return result(false, "The clock did not confirm applying the settings.");
+      if (!observed || !(current == target) || current.other_options != target.other_options)
+        return result(false, "Could not verify the settings. Check the clock.");
+      if (current.running != start)
+        return result(false, start ? "Manual run unconfirmed. If cycling, select Stop." :
+                                     "The clock still reports a manual run. Select Stop.");
+      if (start) return result(true, "Manual run verified. Select Stop to finish.");
+      if (stop) return result(true, "Stop verified.");
       return result(true, "Anti-poisoning settings verified.");
     }
   };

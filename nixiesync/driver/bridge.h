@@ -14,10 +14,15 @@ struct Bridge : Plan {
     bool connected = false;
     unsigned session = 0, sample_rev = 0, receipt = 0, ha_rev = 0, light_rev = 0;
     unsigned period_ms = 15000;
-    bool awake = false, power_known = false, live = false;
+    DisplayStatus power{};
+    bool live = false;
     int manual_effect = -1;
     ClockDisplay face{};
     Reading meter{};
+    bool level_known() const {
+      return power.known && power.awake && !power.blanked && !power.throttled &&
+             meter.valid && meter.on_time != 0;
+    }
     Lamps lamps{};
     AntiPoisoning::State anti{};
     char action[100] = "Waiting for the clock";
@@ -90,7 +95,7 @@ struct Bridge : Plan {
     }
     if (now < face_due) return;
     // Reuse recent power observations from the measurement poll.
-    if (now >= power_due) status.power_known = power_read();
+    if (now >= power_due) power_read();
     uint8_t frame[NIX_FRAME];
     const bool ok = !bus.gone && bus.read_command(NIX_READ,frame);
     status.face.observe(ok ? frame : nullptr);
@@ -114,8 +119,7 @@ struct Bridge : Plan {
     const bool pending = status.anti.stop_pending;
     status.anti = AntiPoisoning::State{};
     status.anti.stop_pending = pending;
-    status.awake = up && bus.awake;
-    status.power_known = up;
+    status.power = up ? bus.power : DisplayStatus{};
     status.session = ++next_session;
     status.manual_effect = -1;
     status.live = false;
@@ -135,7 +139,7 @@ struct Bridge : Plan {
     else if (ok) snprintf(status.action,sizeof(status.action),"%s · acknowledged",title(q.op));
     else if (bus.rejected)
       snprintf(status.action,sizeof(status.action),"%s · %s (0x%02X)",title(q.op),
-               bus.rejected == 6 ? "clock busy" : "clock rejected command",unsigned(bus.rejected));
+               rejection(bus.rejected),unsigned(bus.rejected));
     else snprintf(status.action,sizeof(status.action),"%s · no valid reply",title(q.op));
     publish();
   }
@@ -150,14 +154,20 @@ struct Bridge : Plan {
   }
   bool get_lamps() {
     uint8_t p[64];
-    return bus.read_command(9,p) && lighting(p,status.lamps);
+    if (!bus.read_command(9,p) || !lighting(p,status.lamps)) return false;
+    // A physical button can turn off the LEDs while an effect is running.
+    // A later tube adjustment must not reapply the previous colour.
+    if (status.lamps.led_options & 0x80) {
+      last_rgb = Request{};
+      status.manual_effect = -1;
+    }
+    return true;
   }
-  bool power_read() {
+  void power_read() {
     power_due = NixUSB::ms() + 1000;
     uint8_t p[64];
-    if (!bus.read_command(NIX_INFO,p) || !nix_application(p)) return false;
-    status.awake = !(p[8]&1);
-    return true;
+    status.power = DisplayStatus{};
+    if (bus.read_command(NIX_INFO,p) && nix_application(p)) status.power.observe(p);
   }
   bool sample_clock(bool refresh = false) {
     const int64_t started = NixUSB::ms();
@@ -171,8 +181,7 @@ struct Bridge : Plan {
     status.live = started < live_until;
     const bool check_lights = light_check && started >= light_check;
     const bool was_valid = status.meter.valid;
-    // The power bit is in the information reply, separate from the 0x11 measurements.
-    status.power_known = power_read();
+    power_read();
     uint8_t data[64];
     const bool good = !bus.gone && bus.read_command(0x11,data) && measurements(data,status.meter);
     if (!good) status.meter = Reading{};
@@ -196,7 +205,7 @@ struct Bridge : Plan {
     if (light_check && interval > 350) sample_due = std::min(sample_due, light_check);
     note(status.measure,sizeof(status.measure),
       !good ? "No valid 0x11 measurement" :
-      !status.power_known ? "Display power unavailable" :
+      !status.power.known ? "Display power unavailable" :
       interval == 100 ? "High Speed · 100 ms" :
       interval == 500 ? "Live · 500 ms" :
       status.live ? "Live · every second" :
@@ -255,10 +264,12 @@ struct Bridge : Plan {
     bus.rejected = 0;
     if (q.op == RGB || q.op == TUBES || q.op == AUTO) {
       // Turning the tubes off or waking them does not require a colour write.
-      bool need_level = q.op == TUBES && q.on && (!status.meter.valid || q.level != status.meter.level);
-      if (q.op == TUBES && (!q.on || !status.awake)) {
+      bool need_level = q.op == TUBES && q.on &&
+                        (!status.meter.valid || status.power.throttled || !status.meter.on_time ||
+                         q.level != status.meter.level);
+      if (q.op == TUBES && (!q.on || !status.power.known || !status.power.awake)) {
         ok = feature(q,tx) && bus.exchange(tx,rx);
-        if (ok) status.awake = q.on;
+        if (ok) { status.power.known = false; power_due = 0; }
         if (!ok || !need_level) {
           report_action(q,ok);
           recheck_lighting();
@@ -272,7 +283,7 @@ struct Bridge : Plan {
         report_action(q,true,"already at this level");
         return;
       }
-      if (((q.op==TUBES && last_rgb.op!=RGB) || (q.op==RGB && q.effect && q.on))
+      if ((q.op==TUBES || (q.op==RGB && q.effect && q.on))
           && !get_lamps()) {
         report_action(q,false,"lighting settings unavailable");
         recheck_lighting();
@@ -283,6 +294,11 @@ struct Bridge : Plan {
         return;
       }
       ok = bus.exchange(tx,rx);
+      if (ok && save_error(rx)) {
+        report_action(q,false,"clock reported a settings error");
+        recheck_lighting();
+        return;
+      }
       if (ok && q.op == RGB) {
         last_rgb = q;
         status.manual_effect = q.on ? q.effect : 0;
@@ -428,7 +444,11 @@ struct Bridge : Plan {
     if (verified) {
       status.verified_at = verified;
       face_due = 0;
-      clock_note("Verified by NIX6. All seven option bytes match");
+      if (sync_options || sync_save) {
+        snprintf(status.result, sizeof(status.result),
+                 "RTC verified. Options unchanged. Check settings flags 0x%02X, flash status 0x%02X",
+                 unsigned(sync_options), unsigned(sync_save));
+      } else clock_note("Verified by NIX6. All seven option bytes match");
       publish();
     } else if (blocked) {
       clock_note("Option bytes changed. Writes paused until S3 restart");
@@ -437,7 +457,9 @@ struct Bridge : Plan {
       bus.detach();
       next_scan_ms = NixUSB::ms() + 30000;
       set_connected(false);
-      clock_note("Sync unverified. Retrying USB in 30 s");
+      if (bus.rejected) snprintf(status.result, sizeof(status.result),
+                                 "Sync unverified. %s Retrying USB in 30 s", rejection(bus.rejected));
+      else clock_note("Sync unverified. Retrying USB in 30 s");
       publish();
     }
   }

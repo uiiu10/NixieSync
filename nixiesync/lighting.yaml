@@ -12,7 +12,7 @@ button:
 
 text_sensor:
   - platform: template
-    name: "Actual LED RGB (0–31)"
+    name: "Actual LED RGB (0–255)"
     id: actual_led
     internal: true
     icon: mdi:palette

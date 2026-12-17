@@ -1,6 +1,6 @@
 # NixieSync
 
-**v3.3.0 · Development** | [Device configuration](nix6.yaml) | [Raw YAML](https://raw.githubusercontent.com/uiiu10/NixieSync/main/nix6.yaml)
+**v3.3.1 · Development** | [Device configuration](nix6.yaml) | [Raw YAML](https://raw.githubusercontent.com/uiiu10/NixieSync/main/nix6.yaml)
 
 NixieSync keeps a [NIX labs NIX6](https://nixlabs.com.au/nix6/) clock on local time using an external ESP32-S3. The S3 gets network time over Wi-Fi, sets the clock over USB and reads it back to verify each sync. The clock stays sealed and runs its original firmware.
 
@@ -81,4 +81,18 @@ The [USB driver](nixiesync/driver/) checks that all seven settings bytes stay un
 
 NixieSync is an independent project. The [NIX labs NIX+ source](https://github.com/nix-labs/nix_plus) provided a reference for clock protocol fields.
 
-Version 3.3.0 adds the anti-poisoning panel and live measurements with a temporary High Speed mode to the GitHub package. The clock runs scheduled anti-poisoning itself. **Run Now** runs continuously until stopped. Use **Stop** to finish a manual test.
+The ESP32-S3 build has been tested with ESPHome 2026.11.2, simulated USB responses and a browser. Physical verification of the v3.3.1 changes is pending.
+
+## Changes
+
+### v3.3.1
+
+- Show the full measured RGB range in both dashboard views. Keep temporary colour requests at the clock’s native resolution. Read back dimming separately for static colours and cycling.
+- Distinguish display shutdown, blanking and start-up. Hide the estimated tube level when a reading is unreliable. Respect the clock’s LED disable setting when adjusting tube brightness.
+- Verify the manual anti-poisoning state and settings after **Run Now** or **Stop**. Preserve unrelated settings during changes. Reopening the panel reads the clock again.
+- Distinguish clock rejections from missing replies. Retry transient read rejections once. Show unexpected settings flags in **Clock sync status** while retaining the verified time and existing schedule.
+
+### v3.3.0
+
+- Added routine anti-poisoning and **Live measurements** with **High Speed**. The clock runs scheduled cycles itself. **Run Now** runs continuously until stopped. Use **Stop** to finish a manual test.
+- Reduced Home Assistant to RGB Backlight, Ambient Light, Temperature and diagnostics. Kept the other controls on the dashboard.

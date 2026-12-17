@@ -45,12 +45,21 @@ struct Controls : Protocol {
   struct Reading {
     int temperature = 0;
     uint16_t mv = 0, on_time = 0;
-    bool night = false, valid = false, rgb_valid = false;
+    bool night = false, valid = false;
     uint8_t level = 0, red = 0, green = 0, blue = 0;
+    uint8_t static_dim = 0, cycle_dim = 0;
+    uint8_t peak() const { return std::max(red, std::max(green, blue)); }
+    float led_brightness(bool cycling) const {
+      // The dimmer and colour channels have different resolutions. Do not
+      // multiply in another dimming correction. When the active dimmer is
+      // unavailable, estimate the level from the measured colour alone.
+      const uint8_t dim = cycling ? cycle_dim : static_dim;
+      return dim && dim <= 31 ? dim / 31.0f : peak() / 255.0f;
+    }
   };
   struct Lamps {
     bool known = false;
-    uint8_t presets[3]{}, shift = 0, cycle = 0;
+    uint8_t presets[3]{}, shift = 0, cycle = 0, led_options = 0;
   };
   static const char *title(Op op) {
     switch (op) {
@@ -128,8 +137,10 @@ struct Controls : Protocol {
   }
   static uint16_t word(const uint8_t *p) { return (uint16_t(p[0]) << 8) | p[1]; }
   static bool measurements(const uint8_t *p, Reading &out) {
-    if (p[0] != 0x11 || !nix_valid_packet(p) || p[41] > 1) return false;
+    if (p[0] != 0x11 || p[1] != 0 || !nix_valid_packet(p) || p[41] > 1) return false;
     Reading v;
+    // Keep the clock's measured mV and signed millidegrees. Its firmware
+    // already applies calibration as it warms up.
     v.mv = word(p+8);
     v.temperature = int(word(p+20)) * ((p[59] & 1) ? -1 : 1);
     v.night = p[41] == 0;
@@ -137,16 +148,18 @@ struct Controls : Protocol {
     // Midpoints between the NIX6's eight native brightness steps.
     const uint16_t edges[] = {3250,5500,9500,15000,20000,24000,28750};
     for (auto cutoff : edges) if (v.on_time > cutoff) ++v.level;
+    // Live GRB bytes use the full byte range. Only requests use 5-bit RGB.
     v.green = p[48]; v.red = p[49]; v.blue = p[50];
-    v.rgb_valid = (v.green | v.red | v.blue) < 32;
+    v.static_dim = p[51]; v.cycle_dim = p[52];
     v.valid = true;
     out = v;
     return true;
   }
   static bool lighting(const uint8_t *p, Lamps &v) {
-    if (p[0] != 9 || !nix_valid_packet(p)) return false;
+    if (p[0] != 9 || p[1] != 0 || !nix_valid_packet(p)) return false;
     memcpy(v.presets, p+6, 3);
     v.shift = p[13] >> 6;
+    v.led_options = p[16];
     v.cycle = (p[16] & 8) && (p[16] & 7) < 6 ? 1 + (p[16] & 7) : 0;
     v.known = true;
     return true;
@@ -184,7 +197,7 @@ struct Controls : Protocol {
         // Preserve the clock's currently configured preset bytes when dimming.
         if (!v.known) return false;
         memcpy(p+6, v.presets, 3);
-        if (v.cycle) p[16] = 8 | (v.cycle - 1);
+        p[16] = v.led_options;
       }
     }
     finish(p);

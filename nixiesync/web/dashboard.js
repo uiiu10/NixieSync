@@ -111,12 +111,12 @@ const lighting = `
     <div class="subsection">
       ${toggle("tube-power","Tube display")}
       ${range("tube-step","Brightness level",8)}
-      <div class="readback"><span>Measured level</span><b data-value="tubeLevel">—</b></div>
+      <div class="readback"><span>Estimated level</span><b data-value="tubeLevel">—</b></div>
     </div>
     <div class="subsection">
       ${toggle("led-power","RGB backlight")}
       ${range("led-level","Brightness",100)}
-      <div class="readback"><span>Measured RGB · 0–31</span><b data-value="actualRGB">—</b></div>
+      <div class="readback"><span>Measured RGB · 0–255</span><b data-value="actualRGB">—</b></div>
     </div>
   </div>
   <div class="colour-row">
@@ -439,7 +439,7 @@ function parseSample(value) {
   let data;
   try { data = JSON.parse(value); } catch { return null; }
   const ranges = {seq:[0,4294967295], temp:[-65535,65535], mv:[0,65535], night:[0,1],
-    onTime:[0,65535], level:[1,8], power:[-1,1], r:[0,255], g:[0,255], b:[0,255]};
+    onTime:[0,65535], level:[0,8], power:[-1,1], r:[0,255], g:[0,255], b:[0,255]};
   if (![100,500,1000,15000].includes(data?.period)) return null;
   for (const [field,[min,max]] of Object.entries(ranges)) {
     if (!Number.isInteger(data[field]) || data[field]<min || data[field]>max) return null;
@@ -567,7 +567,7 @@ function renderFormats() {
 function renderClock() {
   const live = usbReady() && clock;
   const wall = live && clock.stamp && stamp(clock.stamp + " RTC");
-  const show = wall && clock.power === 1;
+  const show = wall && clock.power === 1 && !clock.blanked;
   const shown = show ? clockParts(wall.time) : null;
   const digits = shown ? shown.text.replaceAll(":","").padStart(6," ") : "";
   const face = $("clock-face");
@@ -576,7 +576,8 @@ function renderClock() {
   put($("zone"),failed ? "Time zone unavailable" : !zone || zone === "pending" ? "Detecting time zone…" : zone);
   put($("day-period"),shown?.period || "");
   face.classList.toggle("lit",!!show);
-  const status = live && clock.power === 0 ? "Display off" : "Waiting for the clock";
+  const status = live && clock.power === 0 ? "Display off" :
+    live && clock.power === 1 && clock.blanked ? "Display blanked" : "Waiting for the clock";
   face.setAttribute("aria-label",show ? "Clock time " + shown.full : status);
   bulbs.forEach((node,i) => drawDigit(node,digits[i]?.trim() || ""));
   put($("calendar"),show ? wallDate.format(wall.date) : status);
@@ -710,8 +711,8 @@ function renderReadings() {
     sensorTemp: m ? temperature(m.temp / 1000,3) : "—",
     ambient, mode, power,
     onTime: m ? numbers[0].format(m.onTime) : "—",
-    tubeLevel: m && m.power === 1 ? m.level + " / 8" : power,
-    actualRGB: m && (m.r | m.g | m.b) < 32 ? [m.r,m.g,m.b].join(",") : "—"
+    tubeLevel: m && m.power === 1 ? (m.level ? m.level + " / 8" : "—") : power,
+    actualRGB: m ? [m.r,m.g,m.b].join(",") : "—"
   };
   for (const [key,value] of Object.entries(values)) {
     bindings.get(key).forEach(node => put(node,value));

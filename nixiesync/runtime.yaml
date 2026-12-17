@@ -38,7 +38,7 @@ interval:
           if (!started) {
             started = true;
             id(ntp_host_name).publish_state("${ntp_server}");
-            id(bridge_version).publish_state("3.3.0 (dev)");
+            id(bridge_version).publish_state("3.3.1 (dev)");
             link.status.anti.stop_pending = id(anti_stop_pending);
             SavedZone saved{};
             if (zone_store.load(&saved) && saved.name[sizeof(saved.name)-1] == 0)
@@ -216,8 +216,9 @@ interval:
             }
             bool session_changed = incoming.session != display.session;
             char face[224];
+            const auto &power = incoming.power;
             incoming.face.json(face, sizeof(face), incoming.session,
-                               incoming.power_known ? int(incoming.awake) : -1);
+                               power.known ? int(power.awake) : -1, power.blanked);
             update(id(clock_display),incoming.connected ? face : "");
             if (session_changed || incoming.anti.id != display.anti.id) {
               id(anti_stop_pending) = incoming.anti.stop_pending;
@@ -236,7 +237,7 @@ interval:
             }
             update(id(last_timer),incoming.timer);
             update(id(readout_status),incoming.measure);
-            update(id(observed_power),!incoming.power_known ? "-" : incoming.awake ? "On" : "Off");
+            update(id(observed_power),!power.known ? "-" : power.awake ? "On" : "Off");
             if (session_changed || incoming.sample_rev != display.sample_rev) {
               const auto &m = incoming.meter;
               const bool report = session_changed || incoming.ha_rev != display.ha_rev || !display.meter.valid;
@@ -262,8 +263,8 @@ interval:
                          R"({"seq":%u,"period":%u,"temp":%d,"mv":%u,"night":%d,)"
                          R"("onTime":%u,"level":%u,"power":%d,"r":%u,"g":%u,"b":%u})",
                          incoming.sample_rev, incoming.period_ms, m.temperature, unsigned(m.mv),
-                         int(m.night), unsigned(m.on_time), unsigned(m.level + 1),
-                         incoming.power_known ? int(incoming.awake) : -1,
+                         int(m.night), unsigned(m.on_time), incoming.level_known() ? m.level + 1u : 0u,
+                         power.known ? int(power.awake) : -1,
                          unsigned(m.red), unsigned(m.green), unsigned(m.blue));
                 update(id(diagnostic_sample), sample);
                 if (report) {
@@ -276,43 +277,47 @@ interval:
                   id(is_night).publish_state(m.night);
                 char live_buf[48];
                 snprintf(live_buf,sizeof(live_buf),"%d / 8",int(m.level+1));
-                update(id(observed_level),!incoming.power_known ? "-" : incoming.awake ? live_buf : "Off");
-                if (m.rgb_valid) {
-                  snprintf(live_buf,sizeof(live_buf),"%d, %d, %d",int(m.red),int(m.green),int(m.blue));
-                  update(id(actual_led),live_buf);
-                } else update(id(actual_led),"No 5-bit RGB data");
+                update(id(observed_level),incoming.level_known() ? live_buf :
+                       power.known && !power.awake ? "Off" : "-");
+                snprintf(live_buf,sizeof(live_buf),"%d, %d, %d",int(m.red),int(m.green),int(m.blue));
+                update(id(actual_led),live_buf);
                 // Light calls publish to Home Assistant, guarded against queueing a USB write.
                 if ((report || incoming.light_rev != display.light_rev) &&
                     incoming.connected && NixUSB::ms() >= mirror_after) {
                   id(mirroring_clock) = true;
                   const auto &tube = id(tube_light).remote_values;
                   float level = (m.level+1)/8.0f;
-                  if (incoming.power_known && (tube.is_on()!=incoming.awake ||
-                      (incoming.awake && fabsf(tube.get_brightness()-level)>0.002f))) {
+                  if (power.known && (tube.is_on()!=power.awake ||
+                      (incoming.level_known() && fabsf(tube.get_brightness()-level)>0.002f))) {
                     auto power_call = id(tube_light).make_call();
-                    if (incoming.awake) power_call.set_brightness(level);
-                    power_call.set_state(incoming.awake).set_save(false).perform();
+                    if (incoming.level_known()) power_call.set_brightness(level);
+                    power_call.set_state(power.awake).set_save(false).perform();
                   }
-                  if (m.rgb_valid) {
-                    uint8_t maximum = std::max(m.red,std::max(m.green,m.blue));
+                  {
+                    uint8_t maximum = m.peak();
                     uint32_t effect = incoming.manual_effect >= 0 ?
                                       unsigned(incoming.manual_effect) : unsigned(incoming.lamps.cycle);
-                    bool lit = maximum > 0 || effect > 0;
+                    const bool disabled = incoming.lamps.known && (incoming.lamps.led_options & 0x80);
+                    if (disabled) effect = 0;
+                    bool lit = !disabled && (maximum > 0 || effect > 0);
                     const auto &led = id(led_light).remote_values;
-                    float br = maximum/31.0f;
+                    float br = m.led_brightness(effect != 0);
                     float factor = maximum ? 1.0f/maximum : 0;
                     float red = m.red*factor, green=m.green*factor, blue=m.blue*factor;
-                    bool static_change = maximum && effect==0 &&
+                    bool static_change = lit && maximum && effect==0 &&
                        (fabsf(led.get_red()-red)>0.004f || fabsf(led.get_green()-green)>0.004f ||
                         fabsf(led.get_blue()-blue)>0.004f || fabsf(led.get_brightness()-br)>0.004f);
-                    if (led.is_on()!=lit || static_change || id(led_light).get_current_effect_index()!=effect) {
+                    // Use the cycle dimmer, never the instantaneous hue of an
+                    // animation, to keep a running effect's slider stable.
+                    if (effect && (!m.cycle_dim || m.cycle_dim > 31))
+                      br = incoming.lamps.known ? (incoming.lamps.presets[0] >> 3) / 31.0f : 0;
+                    bool cycle_change = effect && br > 0 && fabsf(led.get_brightness()-br)>0.004f;
+                    if (led.is_on()!=lit || static_change || cycle_change ||
+                        id(led_light).get_current_effect_index()!=effect) {
                       auto color_call=id(led_light).make_call();
-                      if (maximum && !effect) {
+                      if (lit && maximum && !effect) {
                         color_call.set_rgb(red,green,blue).set_color_brightness(1.0f).set_brightness(br);
-                      } else if (effect && incoming.lamps.known) {
-                        uint8_t scale = incoming.lamps.presets[0] >> 3;
-                        if (scale) color_call.set_brightness(scale/31.0f);
-                      }
+                      } else if (effect && br > 0) color_call.set_brightness(br);
                       if (effect != id(led_light).get_current_effect_index()) color_call.set_effect(effect);
                       color_call.set_state(lit).set_save(false).perform();
                     }

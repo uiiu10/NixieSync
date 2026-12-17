@@ -42,7 +42,7 @@ struct ClockDisplay : Protocol {
   bool observe(const uint8_t *p) {
     known = false;
     stamp[0] = 0;
-    if (!p || p[0] != NIX_READ || !nix_valid_packet(p)) return false;
+    if (!p || p[0] != NIX_READ || p[1] || !nix_valid_packet(p)) return false;
     flags = p[9];
     known = true;
     // An unset or invalid RTC must never be normalised into a plausible date.
@@ -55,12 +55,12 @@ struct ClockDisplay : Protocol {
     return true;
   }
 
-  void json(char *out, size_t size, unsigned session, int power) const {
+  void json(char *out, size_t size, unsigned session, int power, bool blanked = false) const {
     snprintf(out,size,
       R"({"session":"%08x","stamp":"%s","hours":%d,"pad":%d,"unit":"%s","power":%d,)"
-      R"("id":"%08x","ok":%d,"message":"%s"})",
+      R"("blanked":%d,"id":"%08x","ok":%d,"message":"%s"})",
       session, stamp, !known ? 0 : (flags & HOUR_12) ? 12 : 24, int(bool(flags & ZERO_PAD)),
-      !known ? "" : (flags & FAHRENHEIT) ? "F" : "C", power, unsigned(reply), int(success), detail);
+      !known ? "" : (flags & FAHRENHEIT) ? "F" : "C", power, int(blanked), unsigned(reply), int(success), detail);
   }
 
   bool result(bool ok, const char *message) {
@@ -98,7 +98,8 @@ struct ClockDisplay : Protocol {
       blocked = true;
       return result(false,"Other options changed. Clock writes paused.");
     }
-    if (rejected) return result(false,rejected == 6 ? "Clock busy." : "Clock rejected the change.");
+    if (rejected) return result(false,rejection(rejected));
+    if (received && save_error(ack)) return result(false,"Clock reported a settings save error.");
     if (!received || !(ack[2] & 2) || (ack[2] & 1))
       return result(false,"No settings-only confirmation. Check the clock.");
     if (!nix_options_match(tx,after)) return result(false,"Clock did not retain the format.");

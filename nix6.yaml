@@ -63,11 +63,12 @@ web_server:
     username: ${web_username}
     password: !secret nix6_web_password
 
-# Fetch the stable project at build time. The S3 serves the dashboard itself.
+# Fetch the project at build time. The S3 serves the dashboard itself.
 packages:
   nixiesync:
     url: &nixiesync_repo https://github.com/uiiu10/NixieSync
     ref: &nixiesync_ref main
+    refresh: 5min
     path: nixiesync
     files:
       - clock.yaml
@@ -84,3 +85,4 @@ external_components:
       ref: *nixiesync_ref
       path: nixiesync/components
     components: [nixiesync_timezone]
+    refresh: 5min

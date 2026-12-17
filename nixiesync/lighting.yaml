@@ -2,6 +2,7 @@
 button:
   - platform: template
     name: "Restore automatic lighting"
+    internal: true
     icon: mdi:brightness-auto
     on_press:
       - lambda: 'if (id(route_action)) id(route_action)("AUTO");'
@@ -55,6 +56,7 @@ light:
   - platform: monochromatic
     id: tube_light
     name: "Display"
+    internal: true
     output: sink_tube
     default_transition_length: 0s
     gamma_correct: 1.0

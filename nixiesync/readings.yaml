@@ -2,6 +2,7 @@
 button:
   - platform: template
     name: "Refresh readings"
+    internal: true
     icon: mdi:refresh
     on_press:
       - lambda: 'if (id(route_action)) id(route_action)("SAMPLE");'
@@ -24,9 +25,25 @@ button:
       sorting_group_id: group_system
       sorting_weight: 5
 
+# Each open measurements panel renews its own temporary sampling request.
+# This endpoint accepts only a viewer ID and sampling mode, never clock commands.
+text:
+  - platform: template
+    name: "Measurement view"
+    internal: true
+    mode: text
+    min_length: 10
+    max_length: 10
+    update_interval: never
+    set_action:
+      - lambda: |-
+          if (x.size() == 10 && x[0] == '@' && id(route_action))
+            id(route_action)(x.c_str());
+
 binary_sensor:
   - platform: template
     name: "Night Mode"
+    internal: true
     id: is_night
     icon: mdi:weather-night
     web_server:
@@ -34,6 +51,11 @@ binary_sensor:
       sorting_weight: 3
 
 text_sensor:
+  - platform: template
+    id: diagnostic_sample
+    name: "Diagnostic sample"
+    internal: true
+    update_interval: never
   - platform: template
     name: "Readings status"
     id: readout_status

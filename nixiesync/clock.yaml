@@ -36,6 +36,7 @@ text:
 button:
   - platform: template
     name: "Sync Now"
+    internal: true
     icon: mdi:clock-check-outline
     on_press:
       - lambda: 'id(request_sync) = true;'
@@ -56,6 +57,7 @@ binary_sensor:
 text_sensor:
   - platform: template
     name: "Last clock action"
+    internal: true
     id: command_result
     icon: mdi:check-circle-outline
     update_interval: never
@@ -84,6 +86,7 @@ text_sensor:
   - platform: template
     id: last_verified
     name: "Last Successful Sync"
+    internal: true
     icon: mdi:clock-check-outline
     update_interval: never
     web_server:

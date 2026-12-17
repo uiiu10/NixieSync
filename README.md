@@ -1,10 +1,10 @@
 # NixieSync
 
-**v2.2.0 · Stable** | [Device configuration](nix6.yaml) | [Raw YAML](https://raw.githubusercontent.com/uiiu10/NixieSync/main/nix6.yaml)
+**v3.3.0 · Development** | [Device configuration](nix6.yaml) | [Raw YAML](https://raw.githubusercontent.com/uiiu10/NixieSync/main/nix6.yaml)
 
 NixieSync keeps a [NIX labs NIX6](https://nixlabs.com.au/nix6/) clock on local time using an external ESP32-S3. The S3 gets network time over Wi-Fi, sets the clock over USB and reads it back to verify each sync. The clock stays sealed and runs its original firmware.
 
-The S3 hosts a local dashboard for the tube display, RGB backlight, countdown timer, temperature and ambient light. You can close the browser after setup. Home Assistant is optional.
+The S3 hosts a local dashboard for the tube display, RGB backlight, countdown timer, anti-poisoning, temperature and ambient light. You can close the browser after setup. Home Assistant is optional.
 
 ## What you need
 
@@ -32,6 +32,10 @@ The S3 hosts a local dashboard for the tube display, RGB backlight, countdown ti
 4. Select **Validate**, then **Install**. For the first installation, leave the clock disconnected and flash the S3 over USB. Subsequent updates can run wirelessly.
 5. Connect the NIX6 to the S3’s native USB host port and power the setup.
 
+## Updating from v2 or a local installation
+
+Copy the current [nix6.yaml](nix6.yaml) into the existing Builder device once, keeping your substitutions and secrets. The Git packages include the dashboard, driver and time-zone component. Subsequent updates normally need only **Install → Wirelessly**. Builder caches both Git sources for five minutes. Check the bridge version under **Diagnostics** after installing.
+
 ## First sync
 
 **Use a phone or computer set to the clock’s intended time zone for the first visit.** The browser supplies the zone and NTP supplies the time. The S3 waits for both before setting the clock.
@@ -58,6 +62,8 @@ The [six cron fields](https://esphome.io/components/time/#on-time-trigger) are *
 
 ## Home Assistant
 
+The RGB backlight is the only control exposed to Home Assistant. Ambient Light and Temperature are the two sensors, alongside connection and version diagnostics. Other controls remain on the dashboard.
+
 Add the bridge through the [ESPHome integration](https://www.home-assistant.io/integrations/esphome/). If discovery misses it, use the S3’s IP address and port `6053`. Enter `nix6_api_key` when prompted for the encryption key. Sync continues if Home Assistant goes offline.
 
 ## Troubleshooting
@@ -75,4 +81,4 @@ The [USB driver](nixiesync/driver/) checks that all seven settings bytes stay un
 
 NixieSync is an independent project. The [NIX labs NIX+ source](https://github.com/nix-labs/nix_plus) provided a reference for clock protocol fields.
 
-Version 2.2.0 compiled with ESPHome 2026.11.2 and passed browser and simulated USB tests. The new time-zone setup and hour-format control still need verification on physical hardware.
+Version 3.3.0 adds the anti-poisoning panel and live measurements with a temporary High Speed mode to the GitHub package. The clock runs scheduled anti-poisoning itself. **Run Now** runs continuously until stopped. Use **Stop** to finish a manual test.

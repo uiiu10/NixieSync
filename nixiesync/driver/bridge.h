@@ -12,12 +12,14 @@ namespace nixiesync {
 struct Bridge : Plan {
   struct State {
     bool connected = false;
-    unsigned session = 0, sample_rev = 0, receipt = 0, power_rev = 0;
+    unsigned session = 0, sample_rev = 0, receipt = 0, ha_rev = 0, light_rev = 0;
+    unsigned period_ms = 15000;
     bool awake = false, power_known = false, live = false;
     int manual_effect = -1;
     ClockDisplay face{};
     Reading meter{};
     Lamps lamps{};
+    AntiPoisoning::State anti{};
     char action[100] = "Waiting for the clock";
     char timer[56] = "No timer reply";
     char measure[70] = "Waiting for the clock";
@@ -38,9 +40,36 @@ struct Bridge : Plan {
 
   QueueHandle_t actions = nullptr;
   Request last_rgb{};
-  int64_t sample_due = 0, info_due = 0, live_until = 0;
+  int64_t sample_due = 0, lamps_due = 0, live_until = 0, ha_due = 0, light_check = 0;
   unsigned next_session = 0;
-  bool schedule_lighting = true;
+  struct Viewer {
+    uint32_t token = 0;
+    uint8_t mode = 0;
+    int64_t expires = 0;
+  };
+  Viewer viewers[6]{};
+  // The tab renews every five seconds. A lost close request expires on the S3.
+  void set_view(const Request &q) {
+    Viewer *slot = nullptr;
+    for (auto &v : viewers) {
+      if (v.token == q.viewer) { slot = &v; break; }
+      if (v.expires <= q.at) slot = &v;
+    }
+    if (slot) *slot = q.view_mode ? Viewer{q.viewer, q.view_mode, q.at + 15000} : Viewer{};
+  }
+  unsigned period(int64_t now) const {
+    unsigned ms = now < live_until ? 1000 : 15000;
+    for (const auto &v : viewers) {
+      if (v.expires <= now) continue;
+      if (v.mode == 2) return 100;
+      ms = 500;
+    }
+    return ms;
+  }
+  unsigned wait_ms() const {
+    if (!bus.dev || bus.gone) return 50;
+    return unsigned(std::clamp<int64_t>(sample_due - NixUSB::ms(), 1, 50));
+  }
   // Browser heartbeats enable read-only RTC observation. No browser, no extra
   // USB traffic. Never substitute the browser's time or a projected NTP value.
   std::atomic<bool> watch_clock{false};
@@ -80,15 +109,20 @@ struct Bridge : Plan {
     watch_until = face_due = power_due = 0;
     status.meter = Reading{};
     status.lamps = Lamps{};
+    // Keep a possible Stop available on reconnect. No settings or commands
+    // from the previous device may be replayed.
+    const bool pending = status.anti.stop_pending;
+    status.anti = AntiPoisoning::State{};
+    status.anti.stop_pending = pending;
     status.awake = up && bus.awake;
     status.power_known = up;
     status.session = ++next_session;
     status.manual_effect = -1;
     status.live = false;
-    live_until = 0;
+    live_until = ha_due = light_check = lamps_due = 0;
+    for (auto &v : viewers) v = Viewer{};
+    status.period_ms = 15000;
     sample_due = NixUSB::ms()+650;
-    info_due = NixUSB::ms()+30000;
-    schedule_lighting = true;
     note(status.measure, sizeof(status.measure), up ? "Waiting for first reading" : "Clock disconnected");
     note(status.action, sizeof(status.action), up ? "Ready" : "Clock disconnected");
     note(status.timer, sizeof(status.timer), "No timer reply");
@@ -125,30 +159,55 @@ struct Bridge : Plan {
     status.awake = !(p[8]&1);
     return true;
   }
-  bool sample_clock(bool include_setup) {
+  bool sample_clock(bool refresh = false) {
+    const int64_t started = NixUSB::ms();
+    const unsigned interval = period(started);
+    // Keep the start-to-start spacing independent of USB transfer time. Rebase
+    // after an overrun (e.g. an RTC sync) instead of replaying missed polls.
+    const bool on_time = !refresh && interval == status.period_ms && started >= sample_due &&
+                         started - sample_due <= 10;
+    sample_due = (on_time ? sample_due : started) + interval;
+    status.period_ms = interval;
+    status.live = started < live_until;
+    const bool check_lights = light_check && started >= light_check;
+    const bool was_valid = status.meter.valid;
+    // The power bit is in the information reply, separate from the 0x11 measurements.
+    status.power_known = power_read();
     uint8_t data[64];
-    bool good = bus.read_command(0x11,data) && measurements(data,status.meter);
+    const bool good = !bus.gone && bus.read_command(0x11,data) && measurements(data,status.meter);
     if (!good) status.meter = Reading{};
-    if (include_setup && !bus.gone) {
+    if (!bus.gone && (refresh || check_lights || started >= lamps_due)) {
       if (!get_lamps()) status.lamps = Lamps{};
-      schedule_lighting = false;
+      lamps_due = started + 30000;
     }
-    if (!bus.gone && (include_setup || NixUSB::ms() >= info_due)) {
-      status.power_known = power_read();
-      if (status.power_known) ++status.power_rev;
-      info_due = NixUSB::ms() + 30000;
+    // Web polling is independent of the normal Home Assistant update rate.
+    if (refresh || started + 10 >= ha_due || was_valid != good) {
+      ++status.ha_rev;
+      ha_due = started + 15000;
+    }
+    if (check_lights) {
+      ++status.light_rev;
+      light_check = 0;
     }
     ++status.sample_rev;
-    status.live = good && NixUSB::ms() < live_until;
-    if (!good) live_until = 0;
-    sample_due = NixUSB::ms() + (status.live ? 1000 : 15000);
+    const int64_t now = NixUSB::ms();
+    if (sample_due <= now) sample_due = now + interval;
+    if (interval == 15000) sample_due = std::min(sample_due, ha_due);
+    if (light_check && interval > 350) sample_due = std::min(sample_due, light_check);
     note(status.measure,sizeof(status.measure),
       !good ? "No valid 0x11 measurement" :
-      status.live ? "Live · about once a second" :
+      !status.power_known ? "Display power unavailable" :
+      interval == 100 ? "High Speed · 100 ms" :
+      interval == 500 ? "Live · 500 ms" :
+      status.live ? "Live · every second" :
       !status.lamps.known ? "Sensors OK · no 0x09 lighting reply" :
       "Normal · every 15 seconds");
     publish();
     return good;
+  }
+  void recheck_lighting() {
+    light_check = NixUSB::ms() + 350;
+    if (status.period_ms > 350) sample_due = std::min(sample_due, light_check);
   }
   void operate(const Request &q) {
     if (q.session != status.session || !status.connected || bus.gone) return;
@@ -164,8 +223,24 @@ struct Bridge : Plan {
       report_action(q,face.success,face.detail);
       return;
     }
+    if (q.op == ANTI) {
+      auto &ap = status.anti;
+      if (NixUSB::ms() - q.at > 5000) {
+        ap.id = q.anti.id;
+        ap.result(false, "Request expired. No command sent.");
+      } else {
+        ap.execute(bus, q.anti, status.session, blocked);
+      }
+      if (q.anti.action == 'R') publish();
+      else report_action(q, ap.ok, ap.message);
+      return;
+    }
     if (NixUSB::ms() - q.at > 5000) {
-      report_action(q,false,"request expired");
+      if (q.op != VIEW) report_action(q,false,"request expired");
+      return;
+    }
+    if (q.op == VIEW) {
+      set_view(q);
       return;
     }
     if (q.op == SAMPLE || q.op == LIVE) {
@@ -186,7 +261,7 @@ struct Bridge : Plan {
         if (ok) status.awake = q.on;
         if (!ok || !need_level) {
           report_action(q,ok);
-          sample_due = info_due = NixUSB::ms()+350;
+          recheck_lighting();
           return;
         }
         vTaskDelay(pdMS_TO_TICKS(180));
@@ -200,7 +275,7 @@ struct Bridge : Plan {
       if (((q.op==TUBES && last_rgb.op!=RGB) || (q.op==RGB && q.effect && q.on))
           && !get_lamps()) {
         report_action(q,false,"lighting settings unavailable");
-        sample_due = NixUSB::ms()+350;
+        recheck_lighting();
         return;
       }
       if (!lights(q,status.lamps,last_rgb,tx)) {
@@ -215,8 +290,7 @@ struct Bridge : Plan {
         last_rgb = Request{};
         status.manual_effect = -1;
       }
-      sample_due = NixUSB::ms()+350;
-      schedule_lighting = true;
+      recheck_lighting();
     } else {
       if (!feature(q,tx)) { report_action(q,false,"invalid request"); return; }
       ok = bus.exchange(tx,rx);
@@ -230,9 +304,10 @@ struct Bridge : Plan {
     Request q;
     if (actions && xQueueReceive(actions,&q,0) == pdTRUE) {
       operate(q);
-      return;
+      if (bus.gone) return;
     }
-    if (NixUSB::ms() >= sample_due) sample_clock(schedule_lighting || NixUSB::ms() >= info_due);
+    const int64_t now = NixUSB::ms();
+    if (now >= sample_due || period(now) != status.period_ms) sample_clock();
   }
 
   // Only the worker touches bus, Plan and status. The loop consumes copies.
@@ -376,7 +451,7 @@ struct Bridge : Plan {
     }
     self->publish();
     for (;;) {
-      self->bus.service(50);
+      self->bus.service(self->wait_ms());
       self->step();
     }
   }

@@ -2,6 +2,7 @@
 
 #include "protocol.h"
 #include "clock_display.h"
+#include "anti_poisoning.h"
 #include <string>
 
 namespace nixiesync {
@@ -10,18 +11,37 @@ namespace nixiesync {
 // References for field positions: NIX labs nix_plus a3ceed6 and 4581371.
 struct Controls : Protocol {
   enum Op : uint8_t { NONE, TUBES, RGB, AUTO, DATE, TEMP, SHOW, CLEAR,
-                      START, PAUSE, RESUME, STOP, BEEP, FORMAT, SAMPLE, LIVE };
+                      START, PAUSE, RESUME, STOP, BEEP, FORMAT, SAMPLE, LIVE, VIEW, ANTI };
   struct Request {
     Op op = NONE;
     FormatRequest format{};
     unsigned session = 0;
     int64_t at = 0;
     uint32_t seconds = 0;
+    uint32_t viewer = 0;
+    uint8_t view_mode = 0;
+    AntiPoisoning::Command anti{};
     uint8_t digits[6]{};
     uint8_t dot = 0, duration = 0;
     bool on = false;
     uint8_t level = 0, r = 0, g = 0, b = 0, effect = 0;
   };
+  // @ + eight hex digits identifying one tab + 0 (closed), 1 (live) or 2 (fast).
+  static bool parse_view(const char *s, Request &q) {
+    if (strlen(s) != 10 || s[0] != '@' || s[9] < '0' || s[9] > '2') return false;
+    uint32_t token = 0;
+    for (int i = 1; i <= 8; ++i) {
+      char c = s[i];
+      if (c >= '0' && c <= '9') token = token * 16 + (c - '0');
+      else if (c >= 'a' && c <= 'f') token = token * 16 + (c - 'a' + 10);
+      else return false;
+    }
+    if (!token) return false;
+    q.op = VIEW;
+    q.viewer = token;
+    q.view_mode = s[9] - '0';
+    return true;
+  }
   struct Reading {
     int temperature = 0;
     uint16_t mv = 0, on_time = 0;
@@ -49,6 +69,7 @@ struct Controls : Protocol {
       case BEEP: return "Buzzer";
       case SAMPLE: return "Refresh";
       case LIVE: return "Live readings";
+      case ANTI: return "Anti-poisoning";
       default: return "Control";
     }
   }

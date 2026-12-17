@@ -1,5 +1,11 @@
 # USB worker and ESPHome main-loop boundary.
 globals:
+  # This only keeps Stop available after a bridge restart. No settings are
+  # restored to the clock, and a run is never started automatically.
+  - id: anti_stop_pending
+    type: bool
+    initial_value: 'false'
+    restore_value: yes
   # Only the main loop calls this handler. The worker receives value copies.
   - id: route_action
     type: 'std::function<void(const char *)>'
@@ -14,7 +20,7 @@ globals:
     restore_value: no
 
 interval:
-  - interval: 100ms
+  - interval: 25ms
     startup_delay: 1s
     then:
       - lambda: |-
@@ -32,7 +38,8 @@ interval:
           if (!started) {
             started = true;
             id(ntp_host_name).publish_state("${ntp_server}");
-            id(bridge_version).publish_state("2.2.0 (stable)");
+            id(bridge_version).publish_state("3.3.0 (dev)");
+            link.status.anti.stop_pending = id(anti_stop_pending);
             SavedZone saved{};
             if (zone_store.load(&saved) && saved.name[sizeof(saved.name)-1] == 0)
               clock_zone.store(find_zone(saved.name));
@@ -100,11 +107,27 @@ interval:
                 id(clock_display).publish_state(msg);
                 return;
               }
+              q.session = display.session;
+              if (name[0] == '!') {
+                q.op = C::ANTI;
+                if (!q.anti.parse(name)) return;
+                if (display.connected && link.submit(q)) return;
+                auto failure = display.anti;
+                failure.id = q.anti.id;
+                failure.result(false, "Bridge unavailable. No command sent.");
+                char message[200];
+                failure.format(message, sizeof(message), display.session);
+                id(anti_reply).publish_state(message);
+                return;
+              }
+              if (name[0] == '@') {
+                if (display.connected && C::parse_view(name,q)) link.submit(q);
+                return;
+              }
               if (!display.connected) {
                 id(command_result).publish_state("Clock disconnected · action discarded");
                 return;
               }
-              q.session = display.session;
               if (!strcmp(name,"TUBES") || !strcmp(name,"RGB")) {
                 const int channel = !strcmp(name,"RGB") ? 1 : 0;
                 q.op = channel ? C::RGB : C::TUBES;
@@ -196,6 +219,12 @@ interval:
             incoming.face.json(face, sizeof(face), incoming.session,
                                incoming.power_known ? int(incoming.awake) : -1);
             update(id(clock_display),incoming.connected ? face : "");
+            if (session_changed || incoming.anti.id != display.anti.id) {
+              id(anti_stop_pending) = incoming.anti.stop_pending;
+              char message[200];
+              incoming.anti.format(message, sizeof(message), incoming.session);
+              update(id(anti_reply), message);
+            }
             if (session_changed) {
               defer_until[0] = defer_until[1] = mirror_after = 0;
               update(id(actual_led),"-");
@@ -207,13 +236,15 @@ interval:
             }
             update(id(last_timer),incoming.timer);
             update(id(readout_status),incoming.measure);
-            update(id(observed_power),!incoming.connected ? "-" : incoming.awake ? "On" : "Off");
+            update(id(observed_power),!incoming.power_known ? "-" : incoming.awake ? "On" : "Off");
             if (session_changed || incoming.sample_rev != display.sample_rev) {
               const auto &m = incoming.meter;
+              const bool report = session_changed || incoming.ha_rev != display.ha_rev || !display.meter.valid;
               auto value = [](sensor::Sensor *sensor, float number) {
                 if (!sensor->has_state() || sensor->state != number) sensor->publish_state(number);
               };
               if (!m.valid) {
+                update(id(diagnostic_sample), "");
                 if (display.meter.valid) {
                   value(id(clock_temp),NAN);
                   value(id(als_percent),NAN);
@@ -224,25 +255,40 @@ interval:
                 update(id(actual_led),"-");
                 update(id(observed_level),"-");
               } else {
-                value(id(clock_temp),m.temperature/1000.0f);
-                value(id(als_percent),m.mv >= 2400 ? 100.0f : m.mv/24.0f);
+                // One event per complete poll, including unchanged readings. The page
+                // never has to combine a fast sample with older, rounded HA states.
+                char sample[192];
+                snprintf(sample, sizeof(sample),
+                         R"({"seq":%u,"period":%u,"temp":%d,"mv":%u,"night":%d,)"
+                         R"("onTime":%u,"level":%u,"power":%d,"r":%u,"g":%u,"b":%u})",
+                         incoming.sample_rev, incoming.period_ms, m.temperature, unsigned(m.mv),
+                         int(m.night), unsigned(m.on_time), unsigned(m.level + 1),
+                         incoming.power_known ? int(incoming.awake) : -1,
+                         unsigned(m.red), unsigned(m.green), unsigned(m.blue));
+                update(id(diagnostic_sample), sample);
+                if (report) {
+                  value(id(clock_temp),m.temperature/1000.0f);
+                  value(id(als_percent),m.mv >= 2400 ? 100.0f : m.mv/24.0f);
+                }
                 value(id(als_mv),m.mv/1000.0f);
                 value(id(raw_display),m.on_time);
                 if (!id(is_night).has_state() || id(is_night).state != m.night)
                   id(is_night).publish_state(m.night);
                 char live_buf[48];
                 snprintf(live_buf,sizeof(live_buf),"%d / 8",int(m.level+1));
-                update(id(observed_level),incoming.awake ? live_buf : "Off");
+                update(id(observed_level),!incoming.power_known ? "-" : incoming.awake ? live_buf : "Off");
                 if (m.rgb_valid) {
                   snprintf(live_buf,sizeof(live_buf),"%d, %d, %d",int(m.red),int(m.green),int(m.blue));
                   update(id(actual_led),live_buf);
                 } else update(id(actual_led),"No 5-bit RGB data");
                 // Light calls publish to Home Assistant, guarded against queueing a USB write.
-                if (incoming.connected && NixUSB::ms() >= mirror_after) {
+                if ((report || incoming.light_rev != display.light_rev) &&
+                    incoming.connected && NixUSB::ms() >= mirror_after) {
                   id(mirroring_clock) = true;
                   const auto &tube = id(tube_light).remote_values;
                   float level = (m.level+1)/8.0f;
-                  if (tube.is_on()!=incoming.awake || (incoming.awake && fabsf(tube.get_brightness()-level)>0.002f)) {
+                  if (incoming.power_known && (tube.is_on()!=incoming.awake ||
+                      (incoming.awake && fabsf(tube.get_brightness()-level)>0.002f))) {
                     auto power_call = id(tube_light).make_call();
                     if (incoming.awake) power_call.set_brightness(level);
                     power_call.set_state(incoming.awake).set_save(false).perform();

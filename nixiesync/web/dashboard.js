@@ -36,9 +36,8 @@ const entities = {
   tubes: "light/Display",
   led: "light/RGB Backlight",
   auto: "button/Restore automatic lighting",
-  tubeLevel: "text_sensor/Measured tube level",
-  actualRGB: "text_sensor/Actual LED RGB (0–31)",
-  power: "text_sensor/Display power",
+  antiCommand: "text/Anti-poisoning command",
+  antiReply: "text_sensor/Anti-poisoning reply",
   digits: "text/Display number",
   hold: "number/Display seconds (0 holds, 2–254 timed)",
   show: "button/Show number",
@@ -52,14 +51,11 @@ const entities = {
   stop: "button/Stop timer",
   timerReply: "text_sensor/Timer at last reply",
   buzzer: "button/Test buzzer",
-  temperature: "sensor/Temperature",
-  ambient: "sensor/Ambient Light",
-  night: "binary_sensor/Night Mode",
-  volts: "sensor/Light sensor voltage",
-  onTime: "sensor/Tube on-time count",
   readings: "text_sensor/Readings status",
   refresh: "button/Refresh readings",
   live: "button/Live readings for 60 seconds",
+  view: "text/Measurement view",
+  sample: "text_sensor/Diagnostic sample",
   receipt: "text_sensor/Last clock action",
   hardware: "text_sensor/Hardware Revision",
   firmware: "text_sensor/Firmware Version",
@@ -68,11 +64,13 @@ const entities = {
   restart: "button/Restart S3"
 };
 const iconPaths = {
+  bolt: "M14 2L4 14L11 15L10 22L20 9L13 8Z",
   sync: "M20 9A8 8 0 0 0 6 6L3 9 M3 4V9H8 M4 15A8 8 0 0 0 18 18L21 15 M21 20V15H16",
   lamp: "M7 17V8A5 5 0 0 1 17 8V17ZM9 20H15 M10 16V11L14 8V16",
   digits: "M7 5H4V19H7 M17 5H20V19H17 M9 10L12 7V17 M9 17H15",
   timer: "M9 2H15 M12 2V5 M18 7L20 5 M20 14A8 8 0 1 1 4 14A8 8 0 1 1 20 14 M12 9V14L15 15",
   readings: "M2 13H6L9 5L13 19L16 10L18 13H22",
+  speed: "M9 2H15 M12 2V5 M18 7L20 5 M20 13A8 8 0 1 1 4 13A8 8 0 1 1 20 13 M12 13L15 9",
   chip: "M6 6H18V18H6Z M9 2V5 M15 2V5 M9 19V22 M15 19V22 M2 9H5 M2 15H5 M19 9H22 M19 15H22 M10 10H14V14H10Z",
   thermometer: "M10 14V5A2 2 0 0 1 14 5V14A4 4 0 1 1 10 14 M12 10V17",
   sun: "M16 12A4 4 0 1 1 8 12A4 4 0 1 1 16 12 M12 2V4 M12 20V22 M2 12H4 M20 12H22 M5 5L6.5 6.5 M17.5 17.5L19 19 M5 19L6.5 17.5 M17.5 6.5L19 5",
@@ -127,6 +125,44 @@ const lighting = `
   </div>
   <div class="panel-foot">${button("auto","Restore automatic lighting")}</div>`;
 
+const antiMenus = [
+  ["interval", "Anti-poisoning interval", ["Runs every hour, on the hour","Runs on a random minute every hour",
+    "Runs every 10 minutes","Runs on a random minute every 10 minutes"]],
+  ["pattern", "Anti-poison pattern", ["Slot machine 1","Slot machine 2","All fade","Random digits"]],
+  ["during", "LED colour during anti-poisoning", ["LED colour does not change","LED colour cycles through colours"]],
+  ["after", "LED colour after anti-poisoning", ["LED colour does not change","LED colour changes to next preset","LED colour changes to a random colour"]],
+  ["night", "Anti-poisoning at night", ["Normal (full brightness)","Dimmed at night","Off at night"]]
+];
+function antiRow([key,label,options]) {
+  const list = options.map((option,i) => `<option value="${i}">${option}</option>`).join("");
+  return `<div class="anti-row" id="anti-row-${key}">
+    <label for="anti-${key}">${label}</label>
+    <div class="anti-choice"><select id="anti-${key}" disabled>${list}</select>
+    ${key === "pattern" ? '<button type="button" id="anti-run" disabled>Run Now</button>' : ""}</div>
+    ${key === "after" ? '<small id="anti-cycling" hidden>LED cycling takes precedence over this setting.</small>' : ""}
+  </div>`;
+}
+const antiPanel = `
+  <details class="panel" id="anti">
+    <summary>
+      <span class="panel-icon">${icon("bolt")}</span><h3>Anti-poisoning</h3><span class="chev" aria-hidden="true"></span>
+      <span class="anti-description">Cycles the digits in each tube to reduce uneven wear and help prevent cathode poisoning.</span>
+    </summary>
+    <div class="panel-body">
+      <div id="anti-form" hidden>
+        <div class="anti-row">${toggle("anti-enabled","Use tube anti-poisoning")}</div>
+        ${antiMenus.map(antiRow).join("")}
+      </div>
+      <div class="panel-foot" id="anti-footer">
+        <span id="anti-status" role="status">Waiting for the clock</span>
+        <div id="anti-actions" class="actions" hidden>
+          <button type="button" class="button quiet" id="anti-discard">Discard</button>
+          <button type="button" class="button primary" id="anti-apply">Apply Changes</button>
+        </div>
+      </div>
+    </div>
+  </details>`;
+
 const overrides = `
   <div class="actions top-actions">${button("date","Show date")}${button("temperatureScreen","Show temperature")}${button("clear","Clear override")}</div>
   <form id="override-form" class="form" novalidate>
@@ -145,7 +181,18 @@ const countdown = `
   </div></form><div class="panel-foot">${button("buzzer","Test buzzer","quiet")}</div>`;
 
 const readings = `
-  <dl class="facts">${fact("Light sensor voltage","volts")}${fact("Tube on-time count","onTime")}${fact("Display power","power")}${fact("Sampling","readings")}</dl>
+  <div class="measurement-actions">
+    <button type="button" class="button" id="high-speed" aria-pressed="false" disabled>${icon("speed")}High Speed</button>
+  </div>
+  <dl class="measurement-grid">
+    ${fact("Light Sensor","sensorVoltage")}${fact("Ambient Light","ambient")}${fact("Temperature","sensorTemp")}
+  </dl>
+  <h4>Display and LEDs</h4>
+  <dl class="measurement-grid">
+    ${fact("Display power","power")}${fact("Display On-time","onTime")}${fact("Day/Night","mode")}
+    ${fact("Actual LED RGB","actualRGB")}
+  </dl>
+  <div class="sampling-line"><span>Sampling</span><span data-value="readings">—</span></div>
   <div class="panel-foot">${button("refresh","Refresh readings","","sync")}${button("live","Live readings for 60 s","quiet")}</div>`;
 
 const system = `
@@ -177,12 +224,13 @@ document.querySelector("esp-app").innerHTML = `
   <div class="strip">${sensorTile("thermometer","Temperature","temperature")}${sensorTile("sun","Ambient light","ambient")}${sensorTile("mode","Light mode","mode")}</div>
   <section id="controls" class="section"><h2 class="section-title">Clock controls</h2>
     ${panel("lighting","lamp","Display & backlight","p-lighting",lighting,true)}
+    ${antiPanel}
     ${panel("override","digits","Display override","p-override",overrides)}
     ${panel("countdown","timer","Countdown & buzzer","p-timer",countdown)}
     <div class="last-action"><span>Last clock action</span><output data-value="receipt">—</output></div>
   </section>
   <section id="device" class="section"><h2 class="section-title">Diagnostics</h2>
-    ${panel("sensors","readings","Live readings","p-sensors",readings)}
+    ${panel("sensors","readings","Live measurements","p-sensors",readings)}
     ${panel("network","chip","Bridge & network time","p-network",system)}
   </section>
   <div id="notice" role="status" aria-live="polite" aria-atomic="true" hidden></div>
@@ -284,11 +332,169 @@ function notice(message, error = false, source = "") {
 }
 const raw = key => state.get(key)?.value;
 const usbReady = () => connected && raw("usb") === true;
-const measurements = new Set(["temperature","ambient","night","volts","onTime","actualRGB","tubeLevel","power"]);
+
+// Anti-poisoning edits are local until Apply. Run and Stop carry the clock's
+// current settings as well, so Run never uses an unapplied form.
+const antiSelects = antiMenus.map(([key]) => $("anti-" + key));
+let antiBase = "", antiSession = "", antiPending = null, antiStop = false;
+let antiMessage = "", antiError = false;
+function antiValues() {
+  return Number($("anti-enabled").checked) + antiSelects.map(node => node.value).join("");
+}
+function fillAnti(values) {
+  $("anti-enabled").checked = values[0] === "1";
+  antiSelects.forEach((node,i) => { node.selectedIndex = values ? Number(values[i+1]) : -1; });
+}
+function resetAnti() {
+  clearTimeout(antiPending?.timeout);
+  antiPending = null;
+  antiBase = antiSession = antiMessage = "";
+  antiStop = antiError = false;
+  fillAnti("");
+  renderAnti();
+}
+function renderAnti() {
+  const ready = usbReady() && !antiPending && !busy;
+  const dirty = !!antiBase && antiBase !== antiValues();
+  const enabled = $("anti-enabled").checked;
+  const edit = ready && !!antiBase && !antiStop;
+  $("anti-form").hidden = !usbReady() || !(antiBase || antiStop);
+  $("anti-enabled").disabled = !edit;
+  for (const [key] of antiMenus) {
+    $("anti-row-"+key).hidden = !enabled && !(key === "pattern" && antiStop);
+    $("anti-"+key).disabled = !edit || !enabled;
+  }
+  const led = state.get("led");
+  $("anti-cycling").hidden = !(led?.value === "ON" && led.effect && led.effect !== "None");
+  const run = $("anti-run");
+  put(run,antiStop ? "Stop" : "Run Now");
+  run.dataset.stop = String(antiStop);
+  run.disabled = !ready || !(antiStop ? antiSession : (enabled && antiBase && !dirty));
+  $("anti-actions").hidden = !dirty;
+  $("anti-apply").disabled = $("anti-discard").disabled = !edit;
+  const line = !usbReady() ? "Waiting for the clock" :
+    antiPending ? (antiPending.action === "R" ? "Reading from the clock…" : "Waiting for the clock…") :
+    antiMessage || (dirty && enabled ? "Apply or discard changes before using Run Now." :
+                    antiStop ? "Select Stop to end the manual run." : "");
+  $("anti-status").dataset.error = String(antiError && !antiPending);
+  put($("anti-status"),line);
+  $("anti-footer").hidden = !dirty && !line;
+}
+function antiFailed(id,message) {
+  if (antiPending?.id !== id) return;
+  resetAnti();
+  antiError = true;
+  antiMessage = message + " Close and reopen this panel to read the clock again.";
+  renderAnti();
+}
+function sendAnti(action) {
+  if (antiPending || !usbReady()) return;
+  const id = (crypto.getRandomValues(new Uint32Array(1))[0] || 1).toString(16).padStart(8,"0");
+  let value = "!" + action + id;
+  if (action !== "R") {
+    if (!antiSession || (action !== "S" && !antiBase)) return;
+    value += antiSession;
+    if (action !== "S") value += antiBase;
+    if (action === "A") value += antiValues();
+  }
+  antiPending = {action, id, timeout:setTimeout(() => antiFailed(id,"No confirmed reply."),12000)};
+  renderAnti();
+  request("antiCommand","set",{value},generation).catch(error => antiFailed(id,error.message));
+}
+function acceptAnti(value) {
+  if (!usbReady()) return;
+  let data;
+  try { data = JSON.parse(value); } catch { return; }
+  if (!data || !/^[0-9a-f]{8}$/.test(data.id) || !/^[0-9a-f]{8}$/.test(data.session) ||
+      ![0,1].includes(data.stop) || ![0,1].includes(data.ok) || typeof data.message !== "string" ||
+      typeof data.values !== "string" || !/^(?:[01][0-3][0-3][01][0-2][0-2])?$/.test(data.values)) return;
+  const own = antiPending?.id === data.id;
+  if (!own) {
+    // Never initialise a form from a cached event. Preserve local edits if a
+    // second tab reads the same settings. A conflicting write is rechecked on USB.
+    if (antiPending || !antiSession || !data.values || data.session !== antiSession) return;
+    if (antiBase === data.values && antiStop === !!data.stop) return;
+    if (antiBase && antiBase !== antiValues() && !data.stop) return;
+  }
+  clearTimeout(antiPending?.timeout);
+  antiPending = null;
+  antiSession = data.session;
+  antiStop = !!data.stop;
+  antiBase = data.values;
+  antiError = own && !data.ok;
+  antiMessage = own ? data.message : "";
+  if (!antiBase && !antiStop) antiMessage += " Close and reopen this panel to try again.";
+  fillAnti(antiBase);
+  renderAnti();
+}
+function openAnti() {
+  if ($("anti").open && usbReady() && !antiPending && (!antiBase || antiBase === antiValues()))
+    sendAnti("R");
+}
+
+// All displayed values come from the same USB poll, including the overview tiles.
+let latestSample = null;
+let sampleExpiry, confirmSpeed;
+function parseSample(value) {
+  let data;
+  try { data = JSON.parse(value); } catch { return null; }
+  const ranges = {seq:[0,4294967295], temp:[-65535,65535], mv:[0,65535], night:[0,1],
+    onTime:[0,65535], level:[1,8], power:[-1,1], r:[0,255], g:[0,255], b:[0,255]};
+  if (![100,500,1000,15000].includes(data?.period)) return null;
+  for (const [field,[min,max]] of Object.entries(ranges)) {
+    if (!Number.isInteger(data[field]) || data[field]<min || data[field]>max) return null;
+  }
+  return data;
+}
+function setSample(data) {
+  clearTimeout(sampleExpiry);
+  latestSample = data;
+  if (data?.period === 100) clearTimeout(confirmSpeed);
+  if (data) sampleExpiry = setTimeout(() => setSample(null), data.period + 3000);
+  renderReadings();
+}
+
+// A tab requests faster polling only while its panel is visible. Serialise the
+// requests so that a slow renewal cannot undo a subsequent change or close.
+const tab = "@" + (crypto.getRandomValues(new Uint32Array(1))[0] || 1).toString(16).padStart(8,"0");
+let viewMode = 0, sendingView = false, renewView;
+async function sendView() {
+  if (sendingView || !usbReady()) return;
+  const mode = viewMode, session = generation;
+  sendingView = true;
+  try {
+    await request("view","set",{value:tab + mode},session);
+  } catch (error) {
+    if (mode && mode === viewMode && session === generation) {
+      notice(error.message,true);
+      if (mode === 2) setView(1);
+    }
+  } finally {
+    sendingView = false;
+    if (mode !== viewMode || session !== generation) sendView();
+  }
+}
+function setView(mode) {
+  if (mode === viewMode) return;
+  viewMode = mode;
+  clearInterval(renewView);
+  clearTimeout(confirmSpeed);
+  if (mode) renewView = setInterval(sendView,5000);
+  // A successful HTTP request only places the change on the worker queue.
+  if (mode === 2) confirmSpeed = setTimeout(() => {
+    setView(1);
+    notice("The bridge did not confirm High Speed. Returning to normal readings.",true);
+  },4500);
+  renderReadings();
+  sendView();
+}
+function checkPanel() {
+  const open = usbReady() && $("sensors").open && !document.hidden;
+  setView(open ? viewMode || 1 : 0);
+}
 function displayState(key) {
   const obj = state.get(key);
-  if (!obj || (measurements.has(key) && !usbReady())) return "—";
-  if (obj.id.startsWith("sensor/") && !Number.isFinite(obj.value)) return "—";
+  if (!obj) return "—";
   if (key === "temperature") return temperature(obj.value,2);
   if (key === "ambient") return numbers[1].format(obj.value) + " %";
   if (key === "volts") return numbers[3].format(obj.value) + " V";
@@ -494,17 +700,34 @@ function renderEditors() {
   }
 }
 function renderReadings() {
-  const temp = displayState("temperature");
+  const m = usbReady() ? latestSample : null;
+  const mode = m ? (m.night ? "Night" : "Day") : "—";
+  const temp = m ? temperature(m.temp / 1000,2) : "—";
+  const ambient = m ? numbers[1].format(Math.min(100, m.mv / 24)) + " %" : "—";
+  const power = !m || m.power < 0 ? "—" : m.power ? "On" : "Off";
+  const values = {
+    sensorVoltage: m ? numbers[3].format(m.mv / 1000) + "V (" + mode + ")" : "—",
+    sensorTemp: m ? temperature(m.temp / 1000,3) : "—",
+    ambient, mode, power,
+    onTime: m ? numbers[0].format(m.onTime) : "—",
+    tubeLevel: m && m.power === 1 ? m.level + " / 8" : power,
+    actualRGB: m && (m.r | m.g | m.b) < 32 ? [m.r,m.g,m.b].join(",") : "—"
+  };
+  for (const [key,value] of Object.entries(values)) {
+    bindings.get(key).forEach(node => put(node,value));
+  }
   put($("tile-temperature"),temp);
-  put($("tile-ambient"),displayState("ambient"));
-  const mode = usbReady() && temp !== "—" && typeof raw("night") === "boolean" ? (raw("night") ? "Night" : "Day") : "—";
+  put($("tile-ambient"),ambient);
   put($("tile-mode"),mode);
   paintIcon(document.querySelector('[data-icon="mode"]'), mode === "Day" ? "day" : "mode");
-  put($("p-sensors"),temp === "—" ? "" : temp);
+  put($("p-sensors"),m ? temp : "");
+  $("high-speed").setAttribute("aria-pressed",String(viewMode === 2 && m?.period === 100));
 }
 function renderEnabled() {
   renderFormats();
   const ready = usbReady() && !busy;
+  renderAnti();
+  $("high-speed").disabled = !ready;
   for (const node of document.querySelectorAll("[data-cmd]")) {
     const key = node.dataset.cmd;
     let enabled;
@@ -529,7 +752,6 @@ function redraw(key) {
     renderClock(); renderReadings(); renderLights(); renderEditors();
   } else {
     bindings.get(key)?.forEach(n => put(n,displayState(key)));
-    if (measurements.has(key)) renderReadings();
     if (key === "tubes" || key === "led") renderLights();
     if (["duration","digits","hold"].includes(key)) renderEditors();
   }
@@ -544,13 +766,21 @@ function redraw(key) {
 function receive(obj) {
   const key = byEntity.get(obj.id);
   if (!key) return;
+  if (key === "antiReply") { acceptAnti(obj.value); return; }
   if (key === "time") { receiveClock(obj.value); return; }
   const previous = state.get(key);
   state.set(key, {...previous, ...obj});
+  if (key === "sample") {
+    if (raw("usb") !== false) setSample(parseSample(obj.value));
+    return;
+  }
   if (key === "zone" && (!previous?.value || obj.value === "pending")) initialiseZone();
   if (key === "usb") {
     if (obj.value && !previous?.value) watchClock();
     if (!obj.value) clearClock();
+    if (obj.value === false) { setSample(null); resetAnti(); }
+    else if (!previous?.value) openAnti();
+    checkPanel();
     if (previous?.value === true && obj.value === false) {
       generation++;
       awaiting = null;
@@ -569,12 +799,15 @@ function receive(obj) {
   }
 }
 function clearRemote() {
+  setView(0);
+  setSample(null);
   generation++;
   connected = false;
   awaiting = null;
   state.clear();
   settingZone = false;
   clearClock();
+  resetAnti();
   changingRange.clear();
   redraw();
 }
@@ -601,7 +834,7 @@ function connect() {
     tone($("bridge-led"),"Reconnecting","bad");
   };
 }
-/* Device writes happen only in handlers for a user gesture. */
+/* Device controls and measurement requests use the authenticated ESPHome API. */
 function entityURL(key, action, params = {}) {
   const path = entities[key].split("/").map(encodeURIComponent).join("/");
   const query = Object.entries(params).map(([k,v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
@@ -612,7 +845,7 @@ async function request(key, action, params, session) {
   const abort = new AbortController();
   const timeout = setTimeout(() => abort.abort(),4500);
   try {
-    const reply = await fetch(entityURL(key,action,params), {method:action ? "POST" : "GET", cache:"no-store", credentials:"same-origin", signal:abort.signal});
+    const reply = await fetch(entityURL(key,action,params), {method:action ? "POST" : "GET", cache:"no-store", credentials:"same-origin", keepalive:key === "view", signal:abort.signal});
     if (!reply.ok) throw Error(`Bridge returned HTTP ${reply.status} for ${entities[key].split("/")[1]}.`);
     if (action) return;
     return await reply.json();
@@ -704,6 +937,20 @@ function trigger(key) {
   });
 }
 for (const node of document.querySelectorAll("[data-cmd]")) node.addEventListener("click",() => trigger(node.dataset.cmd));
+$("anti").addEventListener("toggle",openAnti);
+for (const node of [$("anti-enabled"),...antiSelects]) node.addEventListener("change",() => {
+  antiMessage = "";
+  antiError = false;
+  renderAnti();
+});
+$("anti-discard").addEventListener("click",() => { fillAnti(antiBase); renderAnti(); });
+$("anti-apply").addEventListener("click",() => sendAnti("A"));
+$("anti-run").addEventListener("click",() => sendAnti(antiStop ? "S" : "G"));
+$("sensors").addEventListener("toggle",checkPanel);
+document.addEventListener("visibilitychange",checkPanel);
+$("high-speed").addEventListener("click",() => {
+  if ($("sensors").open && !document.hidden && usbReady()) setView(viewMode === 2 ? 1 : 2);
+});
 $("override-form").addEventListener("submit",event=>{event.preventDefault(); trigger("show");});
 $("timer-form").addEventListener("submit",event=>{event.preventDefault(); trigger("start");});
 for (const key of ["digits","hold","duration"]) $(key).addEventListener("input",() => fieldEdits.add(key));

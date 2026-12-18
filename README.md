@@ -1,6 +1,6 @@
 # NixieSync
 
-**v3.3.2 · Development** | [Device configuration](nix6.yaml) | [Raw YAML](https://raw.githubusercontent.com/uiiu10/NixieSync/main/nix6.yaml)
+**v3.4.0 · Development** | [Device configuration](nix6.yaml) | [Raw YAML](https://raw.githubusercontent.com/uiiu10/NixieSync/main/nix6.yaml)
 
 NixieSync keeps a [NIX labs NIX6](https://nixlabs.com.au/nix6/) clock on local time using an external ESP32-S3. The S3 gets network time over Wi-Fi, sets the clock over USB and reads it back to verify each sync. The clock stays sealed and runs its original firmware.
 
@@ -66,6 +66,16 @@ The RGB backlight is the only control exposed to Home Assistant. Ambient Light a
 
 Add the bridge through the [ESPHome integration](https://www.home-assistant.io/integrations/esphome/). If discovery misses it, use the S3’s IP address and port `6053`. Enter `nix6_api_key` when prompted for the encryption key. Sync continues if Home Assistant goes offline.
 
+## Clock diagnostics
+
+Open **Diagnostics → Device details** to see the connected NIX6’s versions, identifiers, event count and flash counters. Hide the serial number and unique ID before sharing screenshots. **Settings Flash Cycles** counts page erases. Writing unchanged settings can leave this counter unchanged.
+
+Open **Live measurements** for the supply, sensor, timing, display and LED readings. The panel normally refreshes every 500 ms. **High Speed** requests a sample every 100 ms. Both views reuse the bridge’s existing read commands. A dash means the value is unavailable.
+
+**Warmup** shows elapsed minutes. **Temp Cal** shows the current and final corrections. The clock already applies the current correction to its temperature reading. **Cycler Dim** only reports a value from the clock.
+
+The new electrical conversions still need a hardware comparison. The bridge infers the high-voltage scale from the setpoint. **Loop Timer** and **Loop Max** show raw counts until their fractional time scale is confirmed. Other readings marked **raw** also show the unconverted value.
+
 ## Troubleshooting
 
 | Symptom | What to check |
@@ -85,6 +95,12 @@ NixieSync is an independent project. The [NIX labs NIX+ source](https://github.c
 The ESP32-S3 build has been tested with ESPHome 2026.11.2, simulated USB responses and a browser. Both v3.3.2 brightness tests passed on a physical NIX6. RGB brightness held its setting on the dashboard and in Home Assistant. The tube slider held the selected level throughout the fade while the estimated level tracked the tubes.
 
 ## Changes
+
+### v3.4.0
+
+- Add read-only **Device details** and expand **Live measurements** and **Display and LEDs** on the local dashboard.
+- Keep the existing Home Assistant entities, sampling rates, sync schedule and lighting controls. The v3.3.2 device YAML works unchanged.
+- Verified the ESP32-S3 build, simulated USB replies and desktop and mobile browser layouts. Physical verification of the new readings is pending.
 
 ### v3.3.2
 

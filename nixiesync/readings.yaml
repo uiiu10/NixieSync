@@ -52,6 +52,11 @@ binary_sensor:
 
 text_sensor:
   - platform: template
+    id: device_details
+    name: "Device details"
+    internal: true
+    update_interval: never
+  - platform: template
     id: diagnostic_sample
     name: "Diagnostic sample"
     internal: true

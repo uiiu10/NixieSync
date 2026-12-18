@@ -180,24 +180,28 @@ button:disabled,input:disabled,select:disabled,.switch-line:has(input:disabled) 
 #anti-status[data-error=true] { color:#ffbf9b; }
 #anti-actions { margin-left:auto; }
 #anti-apply { background:var(--amber); border-color:#ffb644; }
-#sensors[open] { background:#2e3745; border-color:#414d60; }
-#sensors[open] summary { min-height:40px; padding:15px 20px 5px; }
-#sensors[open] summary h3, #sensors h4 { text-transform:uppercase; font-size:13px; font-weight:600; letter-spacing:.045em; color:#ffa000; }
-#sensors[open] .panel-icon, #sensors[open] .preview { display:none; }
-#sensors[open] .chev { margin-left:auto; }
-#sensors .panel-body { background:transparent; border:0; }
+:is(#sensors,#clock-details)[open] { background:#2e3745; border-color:#414d60; }
+:is(#sensors,#clock-details)[open] summary { min-height:40px; padding:15px 20px 5px; }
+:is(#sensors,#clock-details)[open] summary h3, #sensors h4 { text-transform:uppercase; font-size:13px; font-weight:600; letter-spacing:.045em; color:#ffa000; }
+:is(#sensors,#clock-details)[open] :is(.panel-icon,.preview) { display:none; }
+:is(#sensors,#clock-details)[open] .chev { margin-left:auto; }
+:is(#sensors,#clock-details) .panel-body { background:transparent; border:0; }
 #sensors h4 { margin-top:16px; padding:15px 20px 9px; border-top:1px solid #414d60; }
+#clock-details .measurement-grid { grid-template-columns:repeat(2,minmax(0,1fr)); padding-block:6px 18px; }
+#clock-details [data-value="uid"] { min-width:0; }
 .measurement-actions { display:flex; align-items:center; flex-wrap:wrap; gap:12px; padding:6px 20px 13px; }
 .measurement-actions .button { min-height:30px; padding:6px 12px; font-size:12px; gap:8px; color:#e0e5ee; background:#364154; border-color:#4a576d; }
 .measurement-actions .icon { width:14px; height:14px; }
 .measurement-actions [aria-pressed=true] { background:#4a3f30; border-color:#ff9e00; color:#ffbc54; }
 .measurement-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px 24px; padding:0 20px; }
-.measurement-grid .fact { padding:0; border:0; color:#aebace; font-size:14px; }
-.measurement-grid dd { color:#e1e5ee; font-size:13px; font-weight:600; }
+.measurement-grid .fact { padding:0; border:0; color:#aebace; font-size:14px; gap:6px; }
+.measurement-grid dd { color:#e1e5ee; font-size:13px; font-weight:600; flex-shrink:0; max-width:100%; }
+#clock-details .measurement-grid dd { flex-shrink:1; }
+#clock-details dt { flex-shrink:0; }
 .sampling-line { display:flex; flex-wrap:wrap; gap:5px 14px; font-size:13px; color:#aebace; padding:12px 20px 16px; }
 .sampling-line [data-value] { color:#e1e5ee; }
 #sensors .panel-foot { border-color:#414d60; padding:12px 20px; }
-@media(max-width:900px) {
+@media(max-width:820px) {
   .measurement-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
 .last-action { color:var(--muted); display:flex; gap:12px; align-items:baseline; flex-wrap:wrap; padding:4px 2px 0; }
@@ -219,8 +223,8 @@ button:disabled,input:disabled,select:disabled,.switch-line:has(input:disabled) 
   .anti-choice { gap:6px; }
   .anti-choice select { font-size:13px; padding-left:9px; padding-right:27px; background-position:right 9px center; }
   #anti-run { padding:0 3px; }
-  .measurement-grid { grid-template-columns:1fr; }
-  #sensors[open] summary,#sensors h4,.measurement-actions,.measurement-grid,.sampling-line,#sensors .panel-foot { padding-inline:15px; }
+  .measurement-grid, #clock-details .measurement-grid { grid-template-columns:1fr; }
+  #clock-details[open] summary,#sensors[open] summary,#sensors h4,.measurement-actions,.measurement-grid,.sampling-line,#sensors .panel-foot { padding-inline:15px; }
   .measurement-actions .button { min-height:38px; }
   html { scroll-padding-top:62px; }
   .top-inner { height:52px; } .top-inner nav { display:none; } .status { margin-left:auto; }

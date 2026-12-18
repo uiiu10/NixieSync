@@ -15,6 +15,7 @@ struct Bridge : Plan {
     unsigned session = 0, sample_rev = 0, receipt = 0, ha_rev = 0, light_rev = 0;
     unsigned period_ms = 15000;
     DisplayStatus power{};
+    DeviceDetails details{};
     bool live = false;
     bool static_rgb31 = false;
     int tube_target = -1;
@@ -112,6 +113,7 @@ struct Bridge : Plan {
   }
   void new_connection(bool up) {
     last_rgb = Request{};
+    status.details = DeviceDetails{};
     status.face = ClockDisplay{};
     watch_until = face_due = power_due = 0;
     status.meter = Reading{};
@@ -163,11 +165,18 @@ struct Bridge : Plan {
     if (status.lamps.led_options & 0x80) last_rgb = Request{};
     return true;
   }
-  void power_read() {
+  void power_read(DeviceDetails *details = nullptr) {
     power_due = NixUSB::ms() + 1000;
     uint8_t p[64];
     status.power = DisplayStatus{};
-    if (bus.read_command(NIX_INFO,p) && nix_application(p)) status.power.observe(p);
+    const bool valid = bus.read_command(NIX_INFO,p) && nix_application(p);
+    if (valid) status.power.observe(p);
+    // A clock-face refresh can fall between polls. Keep diagnostics paired
+    // with the measurement taken in the same poll.
+    if (details) {
+      if (valid) details->observe(p);
+      else *details = DeviceDetails{};
+    }
   }
   bool sample_clock(bool refresh = false) {
     const int64_t started = NixUSB::ms();
@@ -181,7 +190,7 @@ struct Bridge : Plan {
     status.live = started < live_until;
     const bool check_lights = light_check && started >= light_check;
     const bool was_valid = status.meter.valid;
-    power_read();
+    power_read(&status.details);
     uint8_t data[64];
     const bool good = !bus.gone && bus.read_command(0x11,data) && measurements(data,status.meter);
     if (!good) status.meter = Reading{};

@@ -55,6 +55,7 @@ const entities = {
   refresh: "button/Refresh readings",
   live: "button/Live readings for 60 seconds",
   view: "text/Measurement view",
+  details: "text_sensor/Device details",
   sample: "text_sensor/Diagnostic sample",
   receipt: "text_sensor/Last clock action",
   hardware: "text_sensor/Hardware Revision",
@@ -178,18 +179,42 @@ const countdown = `
     <button type="submit" class="button primary" disabled>Start timer</button>${button("pause","Pause")}${button("resume","Resume")}${button("stop","Stop")}${button("saveTimer","Save duration only","quiet")}
   </div></form><div class="panel-foot">${button("buzzer","Test buzzer","quiet")}</div>`;
 
+const deviceFields = [
+  ["Model Name","modelName"], ["Serial Number","serial"],
+  ["Hardware Version","hw"], ["Firmware Version","fw"],
+  ["Bootloader Version","boot"], ["Run Mode","runMode"],
+  ["Event Log Flash Cycles","logErases"], ["Settings Flash Cycles","settingsErases"],
+  ["Unique ID","uid"], ["Total Events","events"],
+  ["Last Event","lastEvent"]
+];
+const liveFields = [
+  ["HV Voltage","hv"], ["HV Setpoint","target"], ["HV Drive","drive"],
+  ["HV Status","hvStatus"], ["Current","current"], ["Gate Sense","gate"],
+  ["USB Voltage","usbV"], ["5V Max","max5"], ["5V Min","min5"],
+  ["Light Sensor","sensorVoltage"], ["Night Threshold","threshold"], ["ALS Comp","compensation"],
+  ["CPU Voltage","cpu"], ["Loop Timer","loopTime"], ["Loop Max","loopMax"],
+  ["Vref Offset","reference"], ["Temp Cal","cal"], ["Temperature","sensorTemp"],
+  ["Warmup","warm"], ["Buttons","buttons"], ["Clock Cal","trim"],
+  ["RTC DIV","div"], ["RTC FDIV","fdiv"], ["OSC Tune","osc"],
+  ["Ambient Light","ambient"]
+];
+const displayFields = [
+  ["Blanking","blanking"], ["On/Off Timer","timerActive"], ["Day/Night","mode"],
+  ["Extra Bright","extra"], ["Throttle","throttle"], ["Previous Throttle","previous"],
+  ["Display On-time","onTime"], ["Colon On-time","colon"], ["Display Period","displayPeriod"],
+  ["Actual LED RGB","actualRGB"], ["Static Dim","staticDim"], ["Cycler Dim","cycleDim"],
+  ["Display power","power"]
+];
+function grid(fields) {
+  return `<dl class="measurement-grid">${fields.map(([label,key]) => fact(label,key)).join("")}</dl>`;
+}
 const readings = `
   <div class="measurement-actions">
     <button type="button" class="button" id="high-speed" aria-pressed="false" disabled>${icon("speed")}High Speed</button>
   </div>
-  <dl class="measurement-grid">
-    ${fact("Light Sensor","sensorVoltage")}${fact("Ambient Light","ambient")}${fact("Temperature","sensorTemp")}
-  </dl>
+  ${grid(liveFields)}
   <h4>Display and LEDs</h4>
-  <dl class="measurement-grid">
-    ${fact("Display power","power")}${fact("Display On-time","onTime")}${fact("Day/Night","mode")}
-    ${fact("Actual LED RGB","actualRGB")}
-  </dl>
+  ${grid(displayFields)}
   <div class="sampling-line"><span>Sampling</span><span data-value="readings">—</span></div>
   <div class="panel-foot">${button("refresh","Refresh readings","","sync")}${button("live","Live readings for 60 s","quiet")}</div>`;
 
@@ -228,6 +253,7 @@ document.querySelector("esp-app").innerHTML = `
     <div class="last-action"><span>Last clock action</span><output data-value="receipt">—</output></div>
   </section>
   <section id="device" class="section"><h2 class="section-title">Diagnostics</h2>
+    ${panel("clock-details","chip","Device details","p-details",grid(deviceFields))}
     ${panel("sensors","readings","Live measurements","p-sensors",readings)}
     ${panel("network","chip","Bridge & network time","p-network",system)}
   </section>
@@ -428,7 +454,39 @@ function openAnti() {
     sendAnti("R");
 }
 
-// All displayed values come from the same USB poll, including the overview tiles.
+// Identifiers are local to this dashboard. Clear them when the clock goes away.
+let deviceInfo = null;
+const unsigned = (n, max) => Number.isInteger(n) && n >= 0 && n <= max;
+const hexByte = n => "0x" + n.toString(16).toUpperCase().padStart(2,"0");
+function parseDetails(value) {
+  let d;
+  try { d = JSON.parse(value); } catch { return null; }
+  if (!d || ![d.hardware,d.firmware,d.boot,d.uid].every(v => typeof v === "string") ||
+      ![d.serial,d.logErases,d.settingsErases,d.events].every(v => unsigned(v,65535)) ||
+      !unsigned(d.last,255) || !/^[0-9A-F]{40}$/.test(d.uid) ||
+      !/^[A-P](?:[0-9]|1[0-5])$/.test(d.hardware) ||
+      ![d.firmware,d.boot].every(v => /^v[1-4]\.\d{1,2}$/.test(v))) return null;
+  return d;
+}
+function fillGrid(fields, values) {
+  for (const [,key] of fields) {
+    const value = String(values?.[key] ?? "—");
+    for (const node of bindings.get(key)) put(node,value);
+  }
+}
+function renderDevice() {
+  const d = usbReady() && deviceInfo;
+  // The USB worker only accepts a NIX6 running its normal application.
+  fillGrid(deviceFields,d ? {
+    modelName:"NIX6", serial:d.serial, hw:d.hardware, fw:d.firmware,
+    boot:d.boot, runMode:"APPLICATION", logErases:d.logErases,
+    settingsErases:d.settingsErases, uid:d.uid, events:d.events,
+    lastEvent:d.last ? hexByte(d.last) : "—"
+  } : null);
+  put($("p-details"),d ? d.hardware + " · " + d.firmware : "");
+}
+
+// All live values come from the same USB poll, including the overview tiles.
 let latestSample = null;
 let sampleExpiry, confirmSpeed;
 function parseSample(value) {
@@ -440,6 +498,17 @@ function parseSample(value) {
   for (const [field,[min,max]] of Object.entries(ranges)) {
     if (!Number.isInteger(data[field]) || data[field]<min || data[field]>max) return null;
   }
+  // A broken extension must never invalidate a good temperature or RGB reading.
+  const group = (values, length, max) => Array.isArray(values) && values.length === length &&
+    values.every(n => unsigned(n,max));
+  const valid = group(data.hv,5,65535) && group(data.rail,5,65535) && group(data.als,2,65535) &&
+    group(data.loop,2,4294967295) && group(data.rtc,4,255) &&
+    group(data.display,5,65535) && [0,3,4].every(i => data.display[i] <= 255) &&
+    unsigned(data.warm,255) && unsigned(data.buttons,255) &&
+    Array.isArray(data.cal) && data.cal.length === 2 &&
+    data.cal.every(n => Number.isInteger(n) && n >= -128 && n <= 127);
+  data.extended = valid;
+  if (!group(data.panel,4,255)) data.panel = null;
   return data;
 }
 function setSample(data) {
@@ -687,6 +756,48 @@ function renderEditors() {
     if ($(key).value !== name) $(key).value = name;
   }
 }
+function addDisplayStatus(values, [supply,blanking,throttle,previous]) {
+  const states = {128:"Off",64:"Starting",32:"Striking",16:"On"};
+  values.hvStatus = states[supply & 0xf0] ?? "—";
+  values.timerActive = supply & 1 ? "Active" : "Inactive";
+  values.blanking = hexByte(blanking);
+  values.throttle = throttle <= 9 ? throttle : "—";
+  // The top bit distinguishes a real level of zero from no history.
+  values.previous = previous >= 128 && previous <= 137 ? previous & 127 : "—";
+}
+
+const fixed = (value, places, unit) => numbers[places].format(value) + unit;
+const volts = mv => fixed(mv/1000,3,"V");
+const counts = n => numbers[0].format(n) + " raw";
+function addMeasurements(values,m) {
+  const [hv,target,drive,current,gate] = m.hv;
+  const [usb,max5,min5,cpu,ref] = m.rail;
+  const [threshold,compensation] = m.als;
+  const [trim,div,fdiv,osc] = m.rtc;
+  const [extra,colon,offTime,staticDim,cycleDim] = m.display;
+  // Keep the voltage and its setpoint on the same scale through startup and
+  // shutdown. Only use a decimal scale identifiable from the NIX6 setpoint.
+  const scale = [1,10,100].find(k => target >= 100*k && target < 250*k);
+  const highVoltage = n => scale ? fixed(n/scale,1,"V") : counts(n);
+  // A calibration offset is a difference. Converting it never adds 32.
+  const unit = clock?.unit;
+  const calibration = m.cal.map(n => numbers[2].format(n * (unit === "F" ? 0.09 : 0.05)));
+  const offset = ref & 0x8000 ? ref-65536 : ref;
+  Object.assign(values,{
+    hv:highVoltage(hv), target:highVoltage(target),
+    drive:drive <= 100 ? fixed(drive,0,"%") : counts(drive),
+    current:fixed(current/1000,3,"mA"), gate:volts(gate), usbV:volts(usb),
+    max5:volts(max5), min5:volts(min5), cpu:volts(cpu), threshold:volts(threshold),
+    compensation, reference:Math.abs(offset) < 1000 ? volts(offset) : counts(ref),
+    // The fractional timer scale is not established for this firmware.
+    loopTime:counts(m.loop[0]), loopMax:counts(m.loop[1]),
+    cal:unit ? calibration.join("/") + " °" + unit : "—",
+    warm:numbers[0].format(m.warm) + " min", buttons:hexByte(m.buttons),
+    trim, div, fdiv, osc, extra, colon, displayPeriod:m.onTime+offTime,
+    staticDim:staticDim <= 31 ? staticDim : "—", cycleDim:cycleDim <= 31 ? cycleDim : "—"
+  });
+}
+
 function renderReadings() {
   const m = usbReady() ? latestSample : null;
   const mode = m ? (m.night ? "Night" : "Day") : "—";
@@ -701,9 +812,11 @@ function renderReadings() {
     tubeLevel: m && m.power === 1 ? (m.level ? m.level + " / 8" : "—") : power,
     actualRGB: m ? [m.r,m.g,m.b].join(",") : "—"
   };
-  for (const [key,value] of Object.entries(values)) {
-    bindings.get(key).forEach(node => put(node,value));
-  }
+  if (m?.extended) addMeasurements(values,m);
+  if (m?.panel) addDisplayStatus(values,m.panel);
+  fillGrid(liveFields, values);
+  fillGrid(displayFields, values);
+  for (const node of bindings.get("tubeLevel")) put(node,values.tubeLevel);
   put($("tile-temperature"),temp);
   put($("tile-ambient"),ambient);
   put($("tile-mode"),mode);
@@ -737,7 +850,7 @@ function redraw(key) {
   if (!key || key === "usb") {
     tone($("usb-led"), up ? "USB connected" : raw("usb") === false ? "USB disconnected" : connected ? "Checking USB" : "USB unavailable", up ? "good" : raw("usb") === false ? "bad" : "");
     for (const [k,nodes] of bindings) nodes.forEach(n => put(n,displayState(k)));
-    renderClock(); renderReadings(); renderLights(); renderEditors();
+    renderClock(); renderReadings(); renderDevice(); renderLights(); renderEditors();
   } else {
     bindings.get(key)?.forEach(n => put(n,displayState(key)));
     if (key === "tubes" || key === "led") renderLights();
@@ -754,6 +867,11 @@ function redraw(key) {
 function receive(obj) {
   const key = byEntity.get(obj.id);
   if (!key) return;
+  if (key === "details") {
+    deviceInfo = raw("usb") === false ? null : parseDetails(obj.value);
+    renderDevice();
+    return;
+  }
   if (key === "antiReply") { acceptAnti(obj.value); return; }
   if (key === "time") { receiveClock(obj.value); return; }
   const previous = state.get(key);
@@ -766,7 +884,7 @@ function receive(obj) {
   if (key === "usb") {
     if (obj.value && !previous?.value) watchClock();
     if (!obj.value) clearClock();
-    if (obj.value === false) { setSample(null); resetAnti(); }
+    if (obj.value === false) { deviceInfo = null; setSample(null); resetAnti(); }
     else if (!previous?.value) openAnti();
     checkPanel();
     if (previous?.value === true && obj.value === false) {
@@ -793,6 +911,7 @@ function clearRemote() {
   connected = false;
   awaiting = null;
   state.clear();
+  deviceInfo = null;
   settingZone = false;
   clearClock();
   resetAnti();

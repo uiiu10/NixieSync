@@ -38,7 +38,7 @@ interval:
           if (!started) {
             started = true;
             id(ntp_host_name).publish_state("${ntp_server}");
-            id(bridge_version).publish_state("3.3.2 (dev)");
+            id(bridge_version).publish_state("3.4.0 (dev)");
             link.status.anti.stop_pending = id(anti_stop_pending);
             SavedZone saved{};
             if (zone_store.load(&saved) && saved.name[sizeof(saved.name)-1] == 0)
@@ -236,6 +236,11 @@ interval:
             update(id(readout_status),incoming.measure);
             update(id(observed_power),!power.known ? "-" : power.awake ? "On" : "Off");
             if (session_changed || incoming.sample_rev != display.sample_rev) {
+              // One reusable buffer on the ESPHome loop. Only publish identity
+              // and counters when they change, independently of the live feed.
+              static char sample[448];
+              incoming.details.json(sample, sizeof(sample), incoming.hardware, incoming.firmware);
+              update(id(device_details), sample);
               const auto &m = incoming.meter;
               const bool report = session_changed || incoming.ha_rev != display.ha_rev || !display.meter.valid;
               auto value = [](sensor::Sensor *sensor, float number) {
@@ -255,14 +260,9 @@ interval:
               } else {
                 // One event per complete poll, including unchanged readings. The page
                 // never has to combine a fast sample with older, rounded HA states.
-                char sample[192];
-                snprintf(sample, sizeof(sample),
-                         R"({"seq":%u,"period":%u,"temp":%d,"mv":%u,"night":%d,)"
-                         R"("onTime":%u,"level":%u,"power":%d,"r":%u,"g":%u,"b":%u})",
-                         incoming.sample_rev, incoming.period_ms, m.temperature, unsigned(m.mv),
-                         int(m.night), unsigned(m.on_time), incoming.level_known() ? m.level + 1u : 0u,
-                         power.known ? int(power.awake) : -1,
-                         unsigned(m.red), unsigned(m.green), unsigned(m.blue));
+                m.json(sample, sizeof(sample), incoming.sample_rev, incoming.period_ms,
+                       incoming.level_known() ? m.level + 1u : 0u,
+                       power.known ? int(power.awake) : -1, incoming.details);
                 update(id(diagnostic_sample), sample);
                 if (report) {
                   value(id(clock_temp),m.temperature/1000.0f);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "protocol.h"
+#include "diagnostics.h"
 #include "clock_display.h"
 #include "anti_poisoning.h"
 #include <string>
@@ -42,12 +43,7 @@ struct Controls : Protocol {
     q.view_mode = s[9] - '0';
     return true;
   }
-  struct Reading {
-    int temperature = 0;
-    uint16_t mv = 0, on_time = 0;
-    bool night = false, valid = false;
-    uint8_t level = 0, red = 0, green = 0, blue = 0;
-    uint8_t static_dim = 0;
+  struct Reading : MeterSample {
     uint8_t peak() const { return std::max(red, std::max(green, blue)); }
     float led_brightness(bool static_rgb31, float current = 0) const {
       // NIX6 v1.9 scales the static channels themselves. The separate dimmer
@@ -140,23 +136,13 @@ struct Controls : Protocol {
     uint8_t result = quantise(v,31);
     return result == 0 && v > 0.001f ? 1 : result;
   }
-  static uint16_t word(const uint8_t *p) { return (uint16_t(p[0]) << 8) | p[1]; }
   static bool measurements(const uint8_t *p, Reading &out) {
     if (p[0] != 0x11 || p[1] != 0 || !nix_valid_packet(p) || p[41] > 1) return false;
     Reading v;
-    // Keep the clock's measured mV and signed millidegrees. Its firmware
-    // already applies calibration as it warms up.
-    v.mv = word(p+8);
-    v.temperature = int(word(p+20)) * ((p[59] & 1) ? -1 : 1);
-    v.night = p[41] == 0;
-    v.on_time = word(p+33);
+    v.observe(p);
     // Midpoints between the NIX6's eight native brightness steps.
     const uint16_t edges[] = {3250,5500,9500,15000,20000,24000,28750};
     for (auto cutoff : edges) if (v.on_time > cutoff) ++v.level;
-    // Preserve the original channel bytes for diagnostics on every revision.
-    v.green = p[48]; v.red = p[49]; v.blue = p[50];
-    v.static_dim = p[51];
-    v.valid = true;
     out = v;
     return true;
   }

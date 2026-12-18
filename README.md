@@ -82,7 +82,7 @@ The [USB driver](nixiesync/driver/) checks that all seven settings bytes stay un
 
 NixieSync is an independent project. The [NIX labs NIX+ source](https://github.com/nix-labs/nix_plus) provided a reference for clock protocol fields.
 
-The ESP32-S3 build has been tested with ESPHome 2026.11.2, simulated USB responses and a browser. The v3.3.2 slider fixes still need verification on a physical clock.
+The ESP32-S3 build has been tested with ESPHome 2026.11.2, simulated USB responses and a browser. Both v3.3.2 brightness tests passed on a physical NIX6. RGB brightness held its setting on the dashboard and in Home Assistant. The tube slider held the selected level throughout the fade while the estimated level tracked the tubes.
 
 ## Changes
 

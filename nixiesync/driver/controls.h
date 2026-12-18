@@ -64,7 +64,7 @@ struct Controls : Protocol {
   };
   static const char *title(Op op) {
     switch (op) {
-      case FORMAT: return "Time format";
+      case FORMAT: return "Clock settings";
       case TUBES: return "Display";
       case RGB: return "Backlight";
       case AUTO: return "Restore lighting";

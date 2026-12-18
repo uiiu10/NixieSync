@@ -54,7 +54,7 @@ struct MeterSample {
   uint8_t static_dim = 0, cycle_dim = 0;
   uint16_t hv = 0, target = 0, drive = 0, current = 0, gate = 0;
   uint16_t usb = 0, maximum = 0, minimum = 0, cpu = 0, reference = 0;
-  uint16_t threshold = 0, compensation = 0, off_time = 0, colon = 0;
+  uint16_t threshold = 0, compensation = 0, display_period = 0, colon = 0;
   uint32_t loop = 0, loop_max = 0;
   uint8_t buttons = 0, warmup = 0, trim = 0, div = 0, fdiv = 0, osc = 0, extra = 0;
   int8_t temp_cal = 0, final_cal = 0;
@@ -78,7 +78,8 @@ struct MeterSample {
     loop_max = Protocol::be32(p+27);
     threshold = Protocol::word(p+31);
     on_time = Protocol::word(p+33);
-    off_time = Protocol::word(p+35);
+    // On the NIX6 this counter includes the on-time.
+    display_period = Protocol::word(p+35);
     colon = Protocol::word(p+37);
     compensation = (uint16_t(p[47]) << 8) | p[39];
     warmup = p[40];
@@ -116,7 +117,7 @@ struct MeterSample {
         unsigned(threshold), unsigned(compensation), unsigned(loop), unsigned(loop_max),
         int(temp_cal), int(final_cal), unsigned(warmup), unsigned(buttons),
         unsigned(trim), unsigned(div), unsigned(fdiv), unsigned(osc),
-        unsigned(extra), unsigned(colon), unsigned(off_time), unsigned(static_dim),
+        unsigned(extra), unsigned(colon), unsigned(display_period), unsigned(static_dim),
         unsigned(cycle_dim), panel);
     if (n < 0 || size_t(n) >= size) buf[0] = 0;
   }

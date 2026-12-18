@@ -38,7 +38,7 @@ interval:
           if (!started) {
             started = true;
             id(ntp_host_name).publish_state("${ntp_server}");
-            id(bridge_version).publish_state("3.4.0 (dev)");
+            id(bridge_version).publish_state("3.5.0 (dev)");
             link.status.anti.stop_pending = id(anti_stop_pending);
             SavedZone saved{};
             if (zone_store.load(&saved) && saved.name[sizeof(saved.name)-1] == 0)
@@ -102,7 +102,7 @@ interval:
                 auto failure = display.face;
                 failure.reply = q.format.id;
                 failure.result(false, "Bridge unavailable. No change sent.");
-                char msg[224];
+                char msg[256];
                 failure.json(msg, sizeof(msg), display.session, -1);
                 id(clock_display).publish_state(msg);
                 return;
@@ -212,7 +212,7 @@ interval:
               ESP_LOGI("nix6", "NIX6 verified %s, all seven options preserved", buf);
             }
             bool session_changed = incoming.session != display.session;
-            char face[224];
+            char face[256];
             const auto &power = incoming.power;
             incoming.face.json(face, sizeof(face), incoming.session,
                                power.known ? int(power.awake) : -1, power.blanked);

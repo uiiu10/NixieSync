@@ -26,7 +26,7 @@ text:
     internal: true
     mode: text
     min_length: 5
-    max_length: 18
+    max_length: 37
     update_interval: never
     set_action:
       - lambda: |-

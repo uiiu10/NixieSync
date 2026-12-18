@@ -65,6 +65,8 @@ const entities = {
   restart: "button/Restart S3"
 };
 const iconPaths = {
+  clock: "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM12 6V12H17",
+  spark: "M10 3L12.6 10L19 12.5L12.6 15L10 22L7.4 15L1 12.5L7.4 10ZM19 1V7M16 4H22",
   bolt: "M14 2L4 14L11 15L10 22L20 9L13 8Z",
   sync: "M20 9A8 8 0 0 0 6 6L3 9 M3 4V9H8 M4 15A8 8 0 0 0 18 18L21 15 M21 20V15H16",
   lamp: "M7 17V8A5 5 0 0 1 17 8V17ZM9 20H15 M10 16V11L14 8V16",
@@ -124,6 +126,62 @@ const lighting = `
     <label class="field">Backlight colour<span class="picker"><input id="colour" type="color" aria-label="Backlight colour" disabled><span id="colour-label">—</span></span></label>
   </div>
   <div class="panel-foot">${button("auto","Restore automatic lighting")}</div>`;
+
+// One draft covers both panels because the clock saves these settings together.
+function optionsRow(key, label, options) {
+  return `<div class="anti-row">
+    <label for="pref-${key}">${label}</label>
+    <div class="anti-choice"><select id="pref-${key}" disabled>
+      ${options.map((option,i) => `<option value="${i}">${option}</option>`).join("")}
+    </select></div>
+  </div>`;
+}
+function radioRow(key, label, options, values = ["0","1"]) {
+  return `<div class="pref-choices" role="radiogroup" aria-label="${label}">
+    ${options.map((option,i) => `<label><input type="radio" name="pref-${key}" value="${values[i]}" disabled>${option}</label>`).join("")}
+  </div>`;
+}
+function checkOption(key, label) {
+  return `<label><input type="checkbox" id="pref-${key}" disabled>${label}</label>`;
+}
+function settingsPanel(id, glyph, title, subtitle, body) {
+  return `<details class="panel pref-panel" id="${id}">
+    <summary>
+      <span class="panel-icon">${icon(glyph)}</span><h3>${title}</h3><span class="chev" aria-hidden="true"></span>
+      <span class="anti-description">${subtitle}</span>
+    </summary>
+    <div class="panel-body">
+      <div class="pref-wait">Waiting for the clock</div>
+      <div class="pref-fields" hidden>${body}</div>
+    </div>
+  </details>`;
+}
+const preferences = `
+  <div id="clock-settings">
+    ${settingsPanel("time-date","clock","Time &amp; Date","Choose how the clock shows the time and date.",`
+      <div class="anti-row">${radioRow("hours","Hour format",["12 hour","24 hour"],["1","0"])}</div>
+      <div class="anti-row">${radioRow("order","Date format",["DD/MM/YY","MM/DD/YY"])}</div>
+      <div class="anti-row pref-choices">${checkOption("pad","Show leading zero on hour")}</div>`)}
+    ${settingsPanel("display-effects","spark","Display &amp; Effects","Choose when to show the date and temperature, set the colons and adjust button sounds.",`
+      ${optionsRow("interval","Display cycling mode",["Show time only","Every 30 seconds","Every minute","Every 5 minutes"])}
+      <div class="anti-row pref-choices" id="pref-screens" hidden>
+        ${checkOption("date","Show date")}${checkOption("temperature","Show temperature")}
+      </div>
+      <div class="anti-row">${radioRow("unit","Temperature unit",["Celsius","Fahrenheit"])}</div>
+      ${optionsRow("colon","Colon animation",["Off","Flash fast","Flash slow","Static on"])}
+      <div class="anti-row">
+        <h4>Feedback</h4>
+        ${toggle("pref-beep","Beep on button press")}
+        <div id="pref-volume-row" hidden>${radioRow("volume","Button volume",["Quiet","Loud"])}</div>
+      </div>`)}
+    <div id="pref-actions" hidden>
+      <span id="pref-status" role="status"></span>
+      <div class="actions">
+        <button type="button" class="button quiet" id="pref-discard">Discard</button>
+        <button type="button" class="button primary" id="pref-apply">Apply Changes</button>
+      </div>
+    </div>
+  </div>`;
 
 const antiMenus = [
   ["interval", "Anti-poisoning interval", ["Runs every hour, on the hour","Runs on a random minute every hour",
@@ -246,6 +304,7 @@ document.querySelector("esp-app").innerHTML = `
     <div class="sync-action">${button("sync","Sync now","primary","sync")}</div></div></section>
   <div class="strip">${sensorTile("thermometer","Temperature","temperature")}${sensorTile("sun","Ambient light","ambient")}${sensorTile("mode","Light mode","mode")}</div>
   <section id="controls" class="section"><h2 class="section-title">Clock controls</h2>
+    ${preferences}
     ${panel("lighting","lamp","Display & backlight","p-lighting",lighting,true)}
     ${antiPanel}
     ${panel("override","digits","Display override","p-override",overrides)}
@@ -623,10 +682,81 @@ function calendarText(value) {
   const date = stamp(value);
   return date && clock?.hours ? syncDate.format(date.date) + " · " + clockParts(date.time).full + " · " + date.zone : value;
 }
+// The form is populated only from the clock. The overview continues to show
+// verified settings, even while the user edits a different format below.
+const prefKeys = ["hours","pad","order","interval","date","temperature","unit","colon","beep","volume"];
+const prefInputs = prefKeys.map(key => [...document.querySelectorAll(`#pref-${key},[name="pref-${key}"]`)]);
+let draft = null;
+function livePrefs() {
+  if (!usbReady() || !clock?.hours || typeof clock.prefs !== "string" || !/^[01]{3}[0-3][01]{3}[0-3][01]{2}$/.test(clock.prefs)) return "";
+  const s = clock.prefs;
+  return clock.hours === (s[0] === "1" ? 12 : 24) && clock.pad === +s[1] &&
+    clock.unit === (s[6] === "1" ? "F" : "C") ? s : "";
+}
+function settingsIssue() {
+  if (!draft) return "";
+  if (draft.session !== clock?.session || draft.base !== livePrefs())
+    return "Settings changed on the clock. Discard your edits to load the latest values.";
+  const s = draft.values;
+  if (s.slice(3,6) !== draft.base.slice(3,6) && s[3] !== "0" && s.slice(4,6) === "00")
+    return "Select a screen to show, or choose Show time only.";
+  return "";
+}
+function renderPreferences() {
+  const live = livePrefs();
+  const values = draft?.values || live;
+  const issue = settingsIssue();
+  const canEdit = !!live && !busy && !formatPending;
+  for (const node of document.querySelectorAll(".pref-fields")) node.hidden = !live;
+  for (const node of document.querySelectorAll(".pref-wait")) node.hidden = !!live;
+  for (const [i,inputs] of prefInputs.entries()) {
+    for (const input of inputs) {
+      input.disabled = !canEdit;
+      const value = values[i];
+      if (input.type === "radio") input.checked = input.value === value;
+      else if (input.type === "checkbox") input.checked = value === "1";
+      else if (input.value !== value) input.value = value ?? "";
+    }
+  }
+  $("pref-screens").hidden = !values || values[3] === "0";
+  $("pref-volume-row").hidden = values[8] !== "1";
+  $("pref-actions").hidden = !draft;
+  $("pref-discard").disabled = !!formatPending;
+  $("pref-apply").disabled = !canEdit || !draft || !!issue;
+  $("pref-status").dataset.error = String(!!issue);
+  const time = draft && draft.base.slice(0,3) !== draft.values.slice(0,3);
+  const display = draft && draft.base.slice(3) !== draft.values.slice(3);
+  const panels = time && display ? "both panels" : time ? "Time & Date" : "Display & Effects";
+  put($("pref-status"), !draft ? "" : formatPending ? "Waiting for verification…" :
+    !live ? "Waiting for the clock" : issue || "Unsaved changes in " + panels);
+}
+for (const [i,inputs] of prefInputs.entries()) {
+  for (const input of inputs) input.addEventListener("change",() => {
+    const live = livePrefs();
+    if (!live || busy || formatPending) { renderPreferences(); return; }
+    const base = draft?.base || live;
+    const next = [...(draft?.values || live)];
+    next[i] = input.type === "checkbox" ? String(Number(input.checked)) : input.value;
+    // Do not overwrite hidden screen choices or volume with an abandoned edit.
+    if (next[3] === "0") { next[4] = base[4]; next[5] = base[5]; }
+    if (next[8] === "0") next[9] = base[9];
+    const values = next.join("");
+    draft = values === base ? null : {session:clock.session,base,values};
+    renderFormats();
+  });
+}
+$("pref-discard").addEventListener("click",() => {
+  if (!formatPending) { draft = null; renderFormats(); }
+});
+$("pref-apply").addEventListener("click",() => {
+  if (draft && livePrefs() && !settingsIssue()) sendFormat(null);
+});
+
 function renderFormats() {
+  renderPreferences();
   for (const input of formatInputs) {
     input.checked = Number(input.value) === clock?.hours;
-    input.disabled = !(usbReady() && clock?.hours && !busy && !formatPending);
+    input.disabled = !(usbReady() && clock?.hours && !busy && !formatPending && !draft);
   }
 }
 function renderClock() {
@@ -668,14 +798,18 @@ function receiveClock(value) {
     dropClock();
     return;
   }
+  if (draft && draft.session !== data.session) draft = null;
   clock = data;
   clearTimeout(staleClock);
   staleClock = setTimeout(dropClock,4200);
-  if (formatPending && data.id === formatPending.id) {
-    const confirmed = !!data.ok && data.hours === formatPending.hours;
+  if (formatPending && data.id === formatPending.id && data.session === formatPending.session) {
+    const confirmed = data.ok === 1 && (formatPending.values ?
+      livePrefs() === formatPending.values : data.hours === formatPending.hours);
+    draft = null;
     clearTimeout(formatPending.timer);
     formatPending = null;
-    notice(data.message || "Check the clock format.",!confirmed);
+    notice(!confirmed && data.ok ? "Settings could not be verified. Check the clock." :
+      data.message || "Check the clock settings.",!confirmed);
   }
   renderClock();
   renderReadings();
@@ -691,30 +825,36 @@ function watchClock() {
   watchTimer = setInterval(renew,10000);
 }
 function clearClock() {
+  draft = null;
   clearInterval(watchTimer);
   clearTimeout(formatPending?.timer);
   formatPending = null;
   dropClock();
 }
-async function changeFormat(hours) {
-  renderFormats(); // Keep the previous radio selection until USB readback.
-  if (!clock?.hours || !usbReady() || busy || formatPending || clock.hours === hours) return;
+async function sendFormat(hours) {
+  renderFormats(); // Keep the overview on the previous selection until readback.
+  if (!clock?.hours || !usbReady() || busy || formatPending) return;
+  if (hours === null ? (!draft || settingsIssue()) : (draft || clock.hours === hours)) return;
   const id = (crypto.getRandomValues(new Uint32Array(1))[0] || 1).toString(16).padStart(8,"0");
-  const value = String(hours) + id + clock.session;
+  const value = draft ? "S" + id + clock.session + draft.base + draft.values :
+    String(hours) + id + clock.session;
   const fail = message => {
     if (formatPending?.id !== id) return;
     clearTimeout(formatPending.timer);
     formatPending = null;
-    renderFormats();
+    draft = null;
+    dropClock();
+    watchClock();
     notice(message,true);
   };
-  formatPending = {id,hours,timer:setTimeout(() => fail("No confirmation from the clock. Check its display."),12000)};
+  formatPending = {id,hours,session:clock.session,values:draft?.values,
+    timer:setTimeout(() => fail("No confirmation from the clock. Check its display."),12000)};
   renderFormats();
   try { await request("clockRequest","set",{value},generation); }
   catch (error) { fail(error.message); }
 }
 const formatInputs = [...document.querySelectorAll('input[name="hours"]')];
-for (const input of formatInputs) input.addEventListener("change",() => changeFormat(Number(input.value)));
+for (const input of formatInputs) input.addEventListener("change",() => sendFormat(Number(input.value)));
 document.addEventListener("visibilitychange",() => {
   if (document.hidden) dropClock();
   watchClock();
@@ -774,7 +914,7 @@ function addMeasurements(values,m) {
   const [usb,max5,min5,cpu,ref] = m.rail;
   const [threshold,compensation] = m.als;
   const [trim,div,fdiv,osc] = m.rtc;
-  const [extra,colon,offTime,staticDim,cycleDim] = m.display;
+  const [extra,colon,displayPeriod,staticDim,cycleDim] = m.display;
   // Keep the voltage and its setpoint on the same scale through startup and
   // shutdown. Only use a decimal scale identifiable from the NIX6 setpoint.
   const scale = [1,10,100].find(k => target >= 100*k && target < 250*k);
@@ -793,7 +933,7 @@ function addMeasurements(values,m) {
     loopTime:counts(m.loop[0]), loopMax:counts(m.loop[1]),
     cal:unit ? calibration.join("/") + " °" + unit : "—",
     warm:numbers[0].format(m.warm) + " min", buttons:hexByte(m.buttons),
-    trim, div, fdiv, osc, extra, colon, displayPeriod:m.onTime+offTime,
+    trim, div, fdiv, osc, extra, colon, displayPeriod,
     staticDim:staticDim <= 31 ? staticDim : "—", cycleDim:cycleDim <= 31 ? cycleDim : "—"
   });
 }

@@ -1,6 +1,6 @@
 # NixieSync
 
-**v3.4.0 · Development** | [Device configuration](nix6.yaml) | [Raw YAML](https://raw.githubusercontent.com/uiiu10/NixieSync/main/nix6.yaml)
+**v3.5.0 · Development** | [Device configuration](nix6.yaml) | [Raw YAML](https://raw.githubusercontent.com/uiiu10/NixieSync/main/nix6.yaml)
 
 NixieSync keeps a [NIX labs NIX6](https://nixlabs.com.au/nix6/) clock on local time using an external ESP32-S3. The S3 gets network time over Wi-Fi, sets the clock over USB and reads it back to verify each sync. The clock stays sealed and runs its original firmware.
 
@@ -46,7 +46,16 @@ Copy the current [nix6.yaml](nix6.yaml) into the existing Builder device once, k
 
 The S3 remembers the zone across restarts and handles daylight saving automatically. Later visitors can view the dashboard from another time zone without changing the clock.
 
-Selecting **12 hour** or **24 hour** changes the physical clock. The dashboard reads back the time, hour format and leading-zero setting. Temporary display overrides and animations aren’t mirrored.
+## Time and display settings
+
+Open the two panels under **Clock controls**. They read the current settings from the NIX6.
+
+- **Time & Date** sets 12-hour or 24-hour time, day-first or month-first dates and the leading zero for single-digit hours.
+- **Display & Effects** lets you show just the time or briefly show the date, temperature or both every 30 seconds, one minute or five minutes. You can also choose Celsius or Fahrenheit, set the colon animation and adjust the button beep.
+
+**Apply Changes** saves edits from both panels in one operation and reads the settings back. **Discard** cancels the edits without writing to the clock. If someone changes a setting on the clock or in another tab while you edit, discard the draft and review the new values. If confirmation fails, check the displayed settings before trying again.
+
+The **12 hour** and **24 hour** shortcuts in the overview still apply immediately. They pause while you edit the panels. Network time continues to set the clock on its normal schedule. The dashboard follows the clock's hour format, leading zero and temperature unit. It uses your browser's locale for calendar text. Temporary display overrides and animations appear on the physical clock only.
 
 ## Sync schedule
 
@@ -74,7 +83,7 @@ Open **Live measurements** for the supply, sensor, timing, display and LED readi
 
 **Warmup** shows elapsed minutes. **Temp Cal** shows the current and final corrections. The clock already applies the current correction to its temperature reading. **Cycler Dim** only reports a value from the clock.
 
-The new electrical conversions still need a hardware comparison. The bridge infers the high-voltage scale from the setpoint. **Loop Timer** and **Loop Max** show raw counts until their fractional time scale is confirmed. Other readings marked **raw** also show the unconverted value.
+**Display Period** shows the period reported by the NIX6, which already includes **Display On-time**. The bridge infers the high-voltage scale from the setpoint. **Loop Timer** and **Loop Max** show raw counts because the conversion to microseconds is unconfirmed. Other readings marked **raw** also show the unconverted value.
 
 ## Troubleshooting
 
@@ -96,11 +105,17 @@ The ESP32-S3 build has been tested with ESPHome 2026.11.2, simulated USB respons
 
 ## Changes
 
+### v3.5.0
+
+- Add **Time & Date** and **Display & Effects**. Read the latest settings before saving, preserve the other options, skip unchanged values and verify the result. The existing device YAML and Home Assistant entities stay the same.
+- Correct **Display Period** after a comparison with the NIX App on NIX6 C0 firmware v1.9. The old dashboard added the on-time a second time.
+- Verified the ESP32-S3 build, simulated USB transactions and browser behaviour. Physical testing of the new controls and the period correction is pending.
+
 ### v3.4.0
 
 - Add read-only **Device details** and expand **Live measurements** and **Display and LEDs** on the local dashboard.
 - Keep the existing Home Assistant entities, sampling rates, sync schedule and lighting controls. The v3.3.2 device YAML works unchanged.
-- Verified the ESP32-S3 build, simulated USB replies and desktop and mobile browser layouts. Physical verification of the new readings is pending.
+- On NIX6 C0 firmware v1.9, a physical check confirmed the serial number and unique ID. Live measurements agreed with the NIX App on the stable settings and calibration values. The comparison identified the display period correction in v3.5.0.
 
 ### v3.3.2
 

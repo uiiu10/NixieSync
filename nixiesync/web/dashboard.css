@@ -199,6 +199,41 @@ button:disabled,input:disabled,select:disabled,.switch-line:has(input:disabled) 
   .pref-choices label { font-size:14px; gap:6px; }
   #pref-actions { padding:12px; }
 }
+#night-mode [hidden] { display:none; }
+#night-mode .range-row { margin-top:13px; }
+#night-mode .range-row output { color:var(--amber); }
+#night-mode .range-row:has(.icon) { grid-template-columns:19px 1fr auto; }
+#night-mode .range-row:has(.icon) label { grid-column:1/3; }
+#night-mode .range-row .icon { grid-column:1; width:18px; height:18px; color:#aab5c5; }
+#night-mode .icon + input[type=range] { grid-column:2/-1; }
+#night-mode input[type=range] { appearance:none; background:transparent; height:30px; }
+#night-mode input[type=range]::-webkit-slider-runnable-track { height:5px; background:#3a475b; border-radius:4px; }
+#night-mode input[type=range]::-moz-range-track { height:5px; background:#3a475b; border-radius:4px; }
+#night-mode input[type=range]::-webkit-slider-thumb { appearance:none; width:17px; height:17px; margin-top:-6px; border-radius:50%; background:var(--amber); box-shadow:0 0 10px #ff990033; }
+#night-mode input[type=range]::-moz-range-thumb { width:17px; height:17px; border:0; border-radius:50%; background:var(--amber); box-shadow:0 0 10px #ff990033; }
+@media(forced-colors:active) {
+  #night-mode input[type=range] { appearance:auto; }
+}
+#night-mode label[for] { color:var(--muted); font-size:13px; }
+#night-mode .pref-choices { flex-direction:column; align-items:flex-start; gap:14px; margin-top:15px; }
+#night-mode .pref-choices label { font-size:14px; }
+#night-hint { display:block; margin-top:12px; color:#ffbf9b; }
+#night-measure { display:flex; gap:8px; align-items:center; justify-content:center; margin:10px auto 0; min-height:40px; padding:6px 0; font-weight:600; font-size:14px; color:#d5dae3; background:none; border:0; cursor:pointer; }
+#night-measure:hover:not(:disabled) { color:var(--amber); }
+#night-measure .icon { width:18px; height:18px; }
+#night-measure:disabled { cursor:default; }
+#night-schedule { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 16px; margin-top:16px; }
+#night-schedule small { grid-column:1/-1; }
+#night-footer { border-color:var(--rule); }
+#night-status { font-size:13px; line-height:1.45; color:var(--muted); flex:1 1 200px; }
+#night-status[data-error=true] { color:#ffbf9b; }
+#night-actions { margin-left:auto; }
+#night-apply { background:var(--amber); border-color:#ffb644; }
+@media(max-width:430px) {
+  #night-schedule { grid-template-columns:1fr; }
+  #night-mode h3 { font-size:15px; }
+  #night-measure { font-size:13px; }
+}
 :is(#sensors,#clock-details)[open] { background:#2e3745; border-color:#414d60; }
 :is(#sensors,#clock-details)[open] summary { min-height:40px; padding:15px 20px 5px; }
 :is(#sensors,#clock-details)[open] summary h3, #sensors h4 { text-transform:uppercase; font-size:13px; font-weight:600; letter-spacing:.045em; color:#ffa000; }

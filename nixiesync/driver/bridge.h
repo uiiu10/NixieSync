@@ -27,6 +27,7 @@ struct Bridge : Plan {
     }
     Lamps lamps{};
     AntiPoisoning::State anti{};
+    NightMode::State night{};
     char action[100] = "Waiting for the clock";
     char timer[56] = "No timer reply";
     char measure[70] = "Waiting for the clock";
@@ -115,6 +116,7 @@ struct Bridge : Plan {
     last_rgb = Request{};
     status.details = DeviceDetails{};
     status.face = ClockDisplay{};
+    status.night = NightMode::State{};
     watch_until = face_due = power_due = 0;
     status.meter = Reading{};
     status.lamps = Lamps{};
@@ -250,6 +252,27 @@ struct Bridge : Plan {
       }
       if (blocked) clock_note("Option bytes changed. Writes paused until S3 restart");
       report_action(q,face.success,face.detail);
+      return;
+    }
+    if (q.op == NIGHT) {
+      auto &night = status.night;
+      if (NixUSB::ms() - q.at > 5000) {
+        night = NightMode::State{};
+        night.id = q.night.id;
+        night.result(false,"Request expired. No changes sent.");
+      } else {
+        uint8_t color[3]{};
+        if (last_rgb.on) {
+          color[0]=last_rgb.g; color[1]=last_rgb.r; color[2]=last_rgb.b;
+        }
+        night.execute(bus,q.night,status.session,blocked,last_rgb.op==RGB ? color : nullptr);
+      }
+      if (blocked) clock_note("Option bytes changed. Writes paused until S3 restart");
+      if (q.night.action == 'A') {
+        recheck_lighting();
+        lamps_due = 0;
+        report_action(q,night.ok,night.message);
+      } else publish();
       return;
     }
     if (q.op == ANTI) {

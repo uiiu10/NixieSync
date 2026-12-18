@@ -4,6 +4,7 @@
 #include "diagnostics.h"
 #include "clock_display.h"
 #include "anti_poisoning.h"
+#include "night_mode.h"
 #include <string>
 
 namespace nixiesync {
@@ -12,7 +13,7 @@ namespace nixiesync {
 // References for field positions: NIX labs nix_plus a3ceed6 and 4581371.
 struct Controls : Protocol {
   enum Op : uint8_t { NONE, TUBES, RGB, AUTO, DATE, TEMP, SHOW, CLEAR,
-                      START, PAUSE, RESUME, STOP, BEEP, FORMAT, SAMPLE, LIVE, VIEW, ANTI };
+                      START, PAUSE, RESUME, STOP, BEEP, FORMAT, SAMPLE, LIVE, VIEW, ANTI, NIGHT };
   struct Request {
     Op op = NONE;
     FormatRequest format{};
@@ -22,6 +23,7 @@ struct Controls : Protocol {
     uint32_t viewer = 0;
     uint8_t view_mode = 0;
     AntiPoisoning::Command anti{};
+    NightMode::Command night{};
     uint8_t digits[6]{};
     uint8_t dot = 0, duration = 0;
     bool on = false;
@@ -79,6 +81,7 @@ struct Controls : Protocol {
       case BEEP: return "Buzzer";
       case SAMPLE: return "Refresh";
       case LIVE: return "Live readings";
+      case NIGHT: return "Brightness and night mode";
       case ANTI: return "Anti-poisoning";
       default: return "Control";
     }

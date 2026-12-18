@@ -10,7 +10,26 @@ button:
       sorting_group_id: group_lighting
       sorting_weight: 3
 
+# These two endpoints are internal to the S3 dashboard.
+text:
+  - platform: template
+    name: "Night settings command"
+    mode: text
+    internal: true
+    min_length: 10
+    max_length: 44
+    update_interval: never
+    set_action:
+      - lambda: |-
+          if (!x.empty() && x[0] == 'N' && x.size() == strlen(x.c_str()) && id(route_action))
+            id(route_action)(x.c_str());
+
 text_sensor:
+  - platform: template
+    id: night_reply
+    name: "Night settings reply"
+    internal: true
+    update_interval: never
   - platform: template
     name: "Actual LED RGB (0–255)"
     id: actual_led

@@ -36,6 +36,8 @@ const entities = {
   tubes: "light/Display",
   led: "light/RGB Backlight",
   auto: "button/Restore automatic lighting",
+  nightCommand: "text/Night settings command",
+  nightReply: "text_sensor/Night settings reply",
   antiCommand: "text/Anti-poisoning command",
   antiReply: "text_sensor/Anti-poisoning reply",
   digits: "text/Display number",
@@ -87,9 +89,9 @@ function button(key, title, style = "", glyph = "") {
 function toggle(key, title) {
   return `<label class="switch-line"><span>${title}</span><input type="checkbox" role="switch" id="${key}" disabled><i aria-hidden="true"></i></label>`;
 }
-function range(id, label, max) {
+function range(id, label, max, glyph = "") {
   return `<div class="range-row"><label for="${id}">${label}</label><output id="${id}-out" for="${id}">—</output>
-    <input id="${id}" type="range" min="1" max="${max}" value="1" disabled></div>`;
+    ${glyph ? icon(glyph) : ""}<input id="${id}" type="range" min="1" max="${max}" value="1" disabled></div>`;
 }
 function panel(id, glyph, title, summaryId, contents, open = false) {
   return `<details class="panel" id="${id}" ${open ? "open" : ""}><summary>
@@ -182,6 +184,67 @@ const preferences = `
       </div>
     </div>
   </div>`;
+
+function nightMenu(id,label,options) {
+  return `<label for="${id}">${label}</label>
+    <div class="anti-choice"><select id="${id}" disabled>
+      ${options.map((text,i) => `<option value="${i}">${text}</option>`).join("")}
+    </select></div>`;
+}
+function nightTime(id,label) {
+  const slots = Array.from({length:96},(_,i) =>
+    String(Math.floor(i/4)).padStart(2,"0") + ":" + String(i%4*15).padStart(2,"0"));
+  return `<div>${nightMenu(id,label,[...slots,"Choose a time"])}</div>`;
+}
+const nightPanel = `
+  <details id="night-mode" class="panel pref-panel">
+    <summary>
+      <span class="panel-icon">${icon("sun")}</span><h3>Brightness &amp; Night Mode</h3><span class="chev" aria-hidden="true"></span>
+      <span class="anti-description">Set day and night brightness and choose when the clock switches between them.</span>
+    </summary>
+    <div class="panel-body">
+      <div id="night-fields" hidden>
+        <div class="anti-row">
+          <h4>Display brightness</h4>
+          ${range("night-day","Day-time level",8,"sun")}
+          ${range("night-level","Night-time level",8,"mode")}
+        </div>
+        <div class="anti-row">
+          <h4>Night-time LEDs</h4>
+          ${nightMenu("night-led","LED behaviour at night",["LEDs off","Low (15% preset)","50%","No change"])}
+        </div>
+        <div class="anti-row">
+          <h4>Night-time detection</h4>
+          ${nightMenu("night-method","Detection method",["Based on ambient light sensor","Fixed schedule"])}
+          <div id="night-ambient">
+            <button type="button" id="night-measure" disabled>${icon("lamp")}Measure Current Light Level</button>
+            ${range("night-threshold","Night threshold",255)}
+          </div>
+          <div id="night-schedule" hidden>
+            ${nightTime("night-start","Night starts at")}${nightTime("night-end","Night ends at")}
+            <small>Uses the clock’s local time in 15-minute steps.</small>
+          </div>
+        </div>
+        <div class="anti-row">
+          <h4>Dynamic brightness</h4>
+          <small>Adjust brightness automatically as room light changes during the day.</small>
+          <div class="pref-choices">
+            ${checkOption("auto-display","Autoscale display brightness")}
+            ${checkOption("auto-led","Autoscale LED brightness")}
+          </div>
+          <small id="night-hint" hidden>For autoscaling, set the day level above the night level.</small>
+        </div>
+      </div>
+      <div class="panel-foot" id="night-footer">
+        <span id="night-status" role="status">Waiting for the clock</span>
+        <button class="button quiet" type="button" id="night-retry" hidden>Read again</button>
+        <div class="actions" id="night-actions" hidden>
+          <button type="button" class="button quiet" id="night-discard">Discard</button>
+          <button type="button" class="button primary" id="night-apply">Apply Changes</button>
+        </div>
+      </div>
+    </div>
+  </details>`;
 
 const antiMenus = [
   ["interval", "Anti-poisoning interval", ["Runs every hour, on the hour","Runs on a random minute every hour",
@@ -305,6 +368,7 @@ document.querySelector("esp-app").innerHTML = `
   <div class="strip">${sensorTile("thermometer","Temperature","temperature")}${sensorTile("sun","Ambient light","ambient")}${sensorTile("mode","Light mode","mode")}</div>
   <section id="controls" class="section"><h2 class="section-title">Clock controls</h2>
     ${preferences}
+    ${nightPanel}
     ${panel("lighting","lamp","Display & backlight","p-lighting",lighting,true)}
     ${antiPanel}
     ${panel("override","digits","Display override","p-override",overrides)}
@@ -415,6 +479,193 @@ function notice(message, error = false, source = "") {
 }
 const raw = key => state.get(key)?.value;
 const usbReady = () => connected && raw("usb") === true;
+
+// The clock owns these settings. Opening the panel and sampling light are
+// read-only operations. Only Apply submits the original and edited values.
+const nightFields = [...$("night-fields").querySelectorAll("input,select,button")];
+let nightBase = "", nightSession = "", nightPending = null, nightConflict = false;
+let nightMessage = "", nightError = false;
+function validNight(s) {
+  return typeof s === "string" && /^[0-7]{2}[0-3]\d{3}[01]\d{4}[01]{2}$/.test(s) &&
+    Number(s.slice(3,6)) <= 255 && Number(s.slice(7,9)) <= 96 && Number(s.slice(9,11)) <= 96;
+}
+function fillNight(s) {
+  const set = (key,value) => { $("night-"+key).value = value; };
+  set("day",Number(s[0])+1);
+  set("level",Number(s[1])+1);
+  set("led",s[2]);
+  $("night-threshold").min = s.slice(3,6) === "000" ? "0" : "1";
+  set("threshold",Number(s.slice(3,6)));
+  set("method",s[6]);
+  set("start",Number(s.slice(7,9)));
+  set("end",Number(s.slice(9,11)));
+  $("pref-auto-display").checked = s[11] === "1";
+  $("pref-auto-led").checked = s[12] === "1";
+}
+function nightValues() {
+  if (!nightBase) return "";
+  const fixed = $("night-method").value === "1";
+  // Keep dormant times and thresholds untouched, including unset values.
+  const times = fixed ? ["night-start","night-end"].map(id => $(id).value.padStart(2,"0")).join("") :
+    nightBase.slice(7,11);
+  const threshold = fixed ? nightBase.slice(3,6) : $("night-threshold").value.padStart(3,"0");
+  return String(+$("night-day").value-1) + String(+$("night-level").value-1) + $("night-led").value +
+    threshold + Number(fixed) + times + Number($("pref-auto-display").checked) + Number($("pref-auto-led").checked);
+}
+function nightIssue(value) {
+  if (nightConflict) return "Settings changed in another tab. Discard your edits to reload.";
+  if (!validNight(value)) return "Check the selected values.";
+  if (value[6] === "1" && value.slice(6,11) !== nightBase.slice(6,11)) {
+    const a = value.slice(7,9), b = value.slice(9,11);
+    if (a === "96" || b === "96") return "Choose a start and end time.";
+    if (a === b) return "Choose different start and end times.";
+  }
+  return "";
+}
+function renderNight() {
+  const known = usbReady() && !!nightBase, ready = known && !nightPending && !busy;
+  const value = nightValues(), dirty = known && value !== nightBase;
+  const issue = known ? nightIssue(value) : "";
+  $("night-fields").hidden = !known;
+  for (const input of nightFields) input.disabled = !ready;
+  if (known) {
+    $("night-schedule").hidden = value[6] !== "1";
+    $("night-ambient").hidden = value[6] === "1";
+    $("night-hint").hidden = value.slice(11) === "00" || value[0] > value[1];
+    for (const key of ["day","level","threshold"]) {
+      const input = $("night-"+key);
+      const label = key !== "threshold" ? input.value + " / 8" :
+        +input.value ? numbers[3].format(+input.value/100) + " V" : "Unset";
+      put($("night-"+key+"-out"),label);
+      input.setAttribute("aria-valuetext",label);
+    }
+  }
+  $("night-actions").hidden = !(dirty || nightConflict);
+  $("night-apply").disabled = !ready || !dirty || !!issue;
+  $("night-discard").disabled = !!nightPending || !usbReady();
+  $("night-retry").hidden = !usbReady() || known || !!nightPending;
+  const progress = {R:"Reading saved settings…",M:"Measuring light…",A:"Saving and verifying…"};
+  const status = !usbReady() ? "Waiting for the clock" : nightPending ? progress[nightPending.action] :
+    issue || nightMessage || (dirty ? "Changes are ready to apply." : "");
+  $("night-status").dataset.error = String(!nightPending && (!!issue || nightError));
+  put($("night-status"),status);
+  $("night-footer").hidden = !dirty && !status && known;
+}
+function resetNight() {
+  clearTimeout(nightPending?.timer);
+  nightPending = null;
+  nightBase = nightSession = nightMessage = "";
+  nightConflict = nightError = false;
+  renderNight();
+}
+function nightFailed(id,message) {
+  if (nightPending?.id !== id) return;
+  const action = nightPending.action;
+  clearTimeout(nightPending.timer);
+  nightPending = null;
+  if (action !== "M") nightBase = nightSession = "";
+  nightError = true;
+  nightMessage = message;
+  renderNight();
+}
+function sendNight(action) {
+  if (!usbReady() || nightPending) return;
+  const id = (crypto.getRandomValues(new Uint32Array(1))[0] || 1).toString(16).padStart(8,"0");
+  let value = "N" + action + id;
+  const desired = nightValues();
+  if (action === "R") {
+    nightBase = nightSession = "";
+    nightConflict = false;
+  } else {
+    if (!nightBase || !nightSession || busy) return;
+    value += nightSession;
+    if (action === "M" && $("night-method").value !== "0") return;
+    if (action === "A") {
+      if (nightIssue(desired) || desired === nightBase) return;
+      value += nightBase + desired;
+    }
+  }
+  nightMessage = "";
+  nightError = false;
+  nightPending = {id,action,desired,timer:setTimeout(() =>
+    nightFailed(id,"No confirmed reply. Check the current settings before retrying."),15000)};
+  renderNight();
+  request("nightCommand","set",{value},generation).catch(error => nightFailed(id,error.message));
+}
+function acceptNight(value) {
+  if (!usbReady()) return;
+  let data;
+  try { data = JSON.parse(value); } catch { return; }
+  if (!data || !/^[0-9a-f]{8}$/.test(data.id) || !/^[0-9a-f]{8}$/.test(data.session) ||
+      data.session === "00000000" || ![0,1].includes(data.ok) || typeof data.message !== "string" ||
+      (data.values !== "" && !validNight(data.values)) || !Number.isInteger(data.mv)) return;
+  if (nightPending?.id !== data.id) {
+    // A read in another tab must not replace a local draft.
+    if (nightPending || !nightBase || data.session !== nightSession || !data.values || data.values === nightBase) return;
+    if (nightValues() !== nightBase) nightConflict = true;
+    else {
+      nightBase = data.values;
+      fillNight(nightBase);
+      nightMessage = "Updated from the clock.";
+      nightError = nightConflict = false;
+    }
+    renderNight();
+    return;
+  }
+  const {action,desired} = nightPending;
+  if (action !== "R" && data.session !== nightSession) return;
+  clearTimeout(nightPending.timer);
+  nightPending = null;
+  nightError = !data.ok;
+  nightMessage = data.message;
+  if (action === "M") {
+    if (data.ok && unsigned(data.mv,65535)) {
+      const threshold = Math.min(255,Math.max(1,Math.round(data.mv/10)));
+      $("night-threshold").value = threshold;
+      nightMessage = "Measured " + numbers[3].format(data.mv/1000) + " V. " +
+        (data.mv > 2550 || data.mv < 10 ? "Clamped to the available range. " : "") +
+        (nightValues() === nightBase ? "Threshold unchanged." : "Review the threshold before applying.");
+    } else if (data.ok) {
+      nightError = true;
+      nightMessage = "Invalid light sample. No settings changed.";
+    }
+  } else {
+    nightSession = data.session;
+    nightBase = data.values;
+    nightConflict = false;
+    if (nightBase) fillNight(nightBase);
+    if (data.ok && (!nightBase || (action === "A" && desired !== nightBase))) {
+      nightError = true;
+      nightMessage = "Settings could not be verified. Check the clock.";
+    }
+  }
+  renderNight();
+}
+function openNight() {
+  if ($("night-mode").open && usbReady() && !nightPending &&
+      (!nightBase || nightBase === nightValues())) sendNight("R");
+}
+$("night-mode").addEventListener("toggle",openNight);
+$("night-retry").addEventListener("click",() => sendNight("R"));
+$("night-discard").addEventListener("click",() => sendNight("R"));
+$("night-apply").addEventListener("click",() => sendNight("A"));
+$("night-measure").addEventListener("click",() => sendNight("M"));
+for (const field of nightFields) {
+  if (field.tagName === "BUTTON") continue;
+  field.addEventListener(field.type === "range" ? "input" : "change",() => {
+    if (field.id === "night-method" && nightBase) {
+      // Switching methods discards edits to the side that is now hidden.
+      if (field.value === "1") $("night-threshold").value = Number(nightBase.slice(3,6));
+      else {
+        $("night-start").value = Number(nightBase.slice(7,9));
+        $("night-end").value = Number(nightBase.slice(9,11));
+      }
+    }
+    nightMessage = "";
+    nightError = false;
+    renderNight();
+  });
+}
 
 // Anti-poisoning edits are local until Apply. Run and Stop carry the clock's
 // current settings as well, so Run never uses an unapplied form.
@@ -968,6 +1219,7 @@ function renderEnabled() {
   renderFormats();
   const ready = usbReady() && !busy;
   renderAnti();
+  renderNight();
   $("high-speed").disabled = !ready;
   for (const node of document.querySelectorAll("[data-cmd]")) {
     const key = node.dataset.cmd;
@@ -1012,6 +1264,7 @@ function receive(obj) {
     renderDevice();
     return;
   }
+  if (key === "nightReply") { acceptNight(obj.value); return; }
   if (key === "antiReply") { acceptAnti(obj.value); return; }
   if (key === "time") { receiveClock(obj.value); return; }
   const previous = state.get(key);
@@ -1024,8 +1277,8 @@ function receive(obj) {
   if (key === "usb") {
     if (obj.value && !previous?.value) watchClock();
     if (!obj.value) clearClock();
-    if (obj.value === false) { deviceInfo = null; setSample(null); resetAnti(); }
-    else if (!previous?.value) openAnti();
+    if (obj.value === false) { deviceInfo = null; setSample(null); resetAnti(); resetNight(); }
+    else if (!previous?.value) { openAnti(); openNight(); }
     checkPanel();
     if (previous?.value === true && obj.value === false) {
       generation++;
@@ -1055,6 +1308,7 @@ function clearRemote() {
   settingZone = false;
   clearClock();
   resetAnti();
+  resetNight();
   changingRange.clear();
   redraw();
 }

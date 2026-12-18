@@ -1,6 +1,6 @@
 # NixieSync
 
-**v3.5.0 · Development** | [Device configuration](nix6.yaml) | [Raw YAML](https://raw.githubusercontent.com/uiiu10/NixieSync/main/nix6.yaml)
+**v3.6.0 · Development** | [Device configuration](nix6.yaml) | [Raw YAML](https://raw.githubusercontent.com/uiiu10/NixieSync/main/nix6.yaml)
 
 NixieSync keeps a [NIX labs NIX6](https://nixlabs.com.au/nix6/) clock on local time using an external ESP32-S3. The S3 gets network time over Wi-Fi, sets the clock over USB and reads it back to verify each sync. The clock stays sealed and runs its original firmware.
 
@@ -57,6 +57,19 @@ Open the two panels under **Clock controls**. They read the current settings fro
 
 The **12 hour** and **24 hour** shortcuts in the overview still apply immediately. They pause while you edit the panels. Network time continues to set the clock on its normal schedule. The dashboard follows the clock's hour format, leading zero and temperature unit. It uses your browser's locale for calendar text. Temporary display overrides and animations appear on the physical clock only.
 
+## Brightness and night mode
+
+Open **Brightness & Night Mode** to read the saved settings. The NIX6 handles the transition between day and night even when the dashboard is closed.
+
+- **Display brightness** has eight levels each for day and night. **Night-time LEDs** controls how far the backlight dims at night. The low preset uses the NIX App’s 15% label. Actual light output depends on the backlight colour and brightness.
+- **Ambient light sensor** uses a voltage threshold. **Measure Current Light Level** samples the room and moves the slider to the nearest available 0.010 V step, from 0.010 to 2.550 V. Review the value before saving. A threshold between the dark and lit readings is a good starting point.
+- **Fixed schedule** uses local clock time in 15-minute steps. A schedule can cross midnight. Choose different start and end times.
+- **Dynamic brightness** lets the display and LEDs respond independently to daytime light. For best results, use a higher day level than night level.
+
+**Apply Changes** saves only the groups you edited. The clock stores detection and autoscaling together, separately from the levels and LED dimming. The bridge verifies each group before continuing. If the second save fails, the first can still take effect. Check the message and reopen the panel before making further changes. **Discard** reloads the saved values.
+
+The sliders in **Display & backlight** are temporary overrides. Use **Restore automatic lighting** there to let the clock use the saved levels again.
+
 ## Sync schedule
 
 The default schedule runs five seconds after the start of each local hour. To change it, edit these existing values in [nix6.yaml](nix6.yaml) and reinstall.
@@ -104,6 +117,12 @@ NixieSync is an independent project. The [NIX labs NIX+ source](https://github.c
 The ESP32-S3 build has been tested with ESPHome 2026.11.2, simulated USB responses and a browser. Both v3.3.2 brightness tests passed on a physical NIX6. RGB brightness held its setting on the dashboard and in Home Assistant. The tube slider held the selected level throughout the fade while the estimated level tracked the tubes.
 
 ## Changes
+
+### v3.6.0
+
+- Add **Brightness & Night Mode** with saved tube levels, night LED dimming, light measurement, fixed schedules and independent daytime autoscaling.
+- Verify the saved values after each update. Reject stale edits and report partial saves. Keep the existing device YAML, Home Assistant entities and time sync schedule.
+- Tested the ESP32-S3 build, simulated USB transactions and desktop and mobile dashboards. Physical verification is pending.
 
 ### v3.5.0
 

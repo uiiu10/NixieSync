@@ -38,7 +38,7 @@ interval:
           if (!started) {
             started = true;
             id(ntp_host_name).publish_state("${ntp_server}");
-            id(bridge_version).publish_state("3.5.0 (dev)");
+            id(bridge_version).publish_state("3.6.0 (dev)");
             link.status.anti.stop_pending = id(anti_stop_pending);
             SavedZone saved{};
             if (zone_store.load(&saved) && saved.name[sizeof(saved.name)-1] == 0)
@@ -108,6 +108,18 @@ interval:
                 return;
               }
               q.session = display.session;
+              if (name[0] == 'N') {
+                q.op = C::NIGHT;
+                if (!q.night.parse(name)) return;
+                if (display.connected && link.submit(q)) return;
+                NightMode::State failure;
+                failure.id = q.night.id;
+                failure.result(false, "Bridge unavailable. No changes sent.");
+                char message[224];
+                failure.format(message,sizeof(message),display.session);
+                id(night_reply).publish_state(message);
+                return;
+              }
               if (name[0] == '!') {
                 q.op = C::ANTI;
                 if (!q.anti.parse(name)) return;
@@ -217,6 +229,11 @@ interval:
             incoming.face.json(face, sizeof(face), incoming.session,
                                power.known ? int(power.awake) : -1, power.blanked);
             update(id(clock_display),incoming.connected ? face : "");
+            if (session_changed || incoming.night.id != display.night.id) {
+              char message[224];
+              incoming.night.format(message,sizeof(message),incoming.session);
+              update(id(night_reply),message);
+            }
             if (session_changed || incoming.anti.id != display.anti.id) {
               id(anti_stop_pending) = incoming.anti.stop_pending;
               char message[200];

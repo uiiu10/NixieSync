@@ -18,6 +18,7 @@ struct NixUSB : Protocol {
   usb_transfer_t *tr = nullptr;
   bool gone = false;
   DisplayStatus power{};
+  uint8_t firmware_code = 0;
   uint8_t rejected = 0;
   bool completed = false;
   char hardware[8] = "-";
@@ -143,6 +144,7 @@ struct NixUSB : Protocol {
       uint8_t info[NIX_FRAME];
       if (read_command(NIX_INFO, info) && nix_application(info)) {
         power.observe(info);
+        firmware_code = info[7];
         snprintf(hardware, sizeof(hardware), "%c%d", 'A' + (info[6] >> 4), info[6] & 15);
         snprintf(firmware, sizeof(firmware), "v%d.%d", 1 + (info[7] >> 6), info[7] & 63);
         return true;

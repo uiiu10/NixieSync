@@ -16,7 +16,8 @@ struct Bridge : Plan {
     unsigned period_ms = 15000;
     DisplayStatus power{};
     bool live = false;
-    int manual_effect = -1;
+    bool static_rgb31 = false;
+    int tube_target = -1;
     ClockDisplay face{};
     Reading meter{};
     bool level_known() const {
@@ -45,6 +46,7 @@ struct Bridge : Plan {
 
   QueueHandle_t actions = nullptr;
   Request last_rgb{};
+  int64_t tube_deadline = 0;
   int64_t sample_due = 0, lamps_due = 0, live_until = 0, ha_due = 0, light_check = 0;
   unsigned next_session = 0;
   struct Viewer {
@@ -120,8 +122,10 @@ struct Bridge : Plan {
     status.anti = AntiPoisoning::State{};
     status.anti.stop_pending = pending;
     status.power = up ? bus.power : DisplayStatus{};
+    status.static_rgb31 = up && bus.firmware_code == 9;
+    status.tube_target = -1;
+    tube_deadline = 0;
     status.session = ++next_session;
-    status.manual_effect = -1;
     status.live = false;
     live_until = ha_due = light_check = lamps_due = 0;
     for (auto &v : viewers) v = Viewer{};
@@ -155,12 +159,8 @@ struct Bridge : Plan {
   bool get_lamps() {
     uint8_t p[64];
     if (!bus.read_command(9,p) || !lighting(p,status.lamps)) return false;
-    // A physical button can turn off the LEDs while an effect is running.
-    // A later tube adjustment must not reapply the previous colour.
-    if (status.lamps.led_options & 0x80) {
-      last_rgb = Request{};
-      status.manual_effect = -1;
-    }
+    // Dimming the tubes must not undo a physical LED switch-off.
+    if (status.lamps.led_options & 0x80) last_rgb = Request{};
     return true;
   }
   void power_read() {
@@ -202,7 +202,18 @@ struct Bridge : Plan {
     const int64_t now = NixUSB::ms();
     if (sample_due <= now) sample_due = now + interval;
     if (interval == 15000) sample_due = std::min(sample_due, ha_due);
-    if (light_check && interval > 350) sample_due = std::min(sample_due, light_check);
+    if (light_check) sample_due = std::min(sample_due, light_check);
+    // The clock fades through intermediate steps. Report those on the meter
+    // without moving the requested slider. Bound the wait if a command failed
+    // or the level was changed again at the clock.
+    if (status.tube_target >= 0) {
+      if ((status.level_known() && status.meter.level == status.tube_target) ||
+          now >= tube_deadline) {
+        status.tube_target = -1;
+      } else {
+        sample_due = std::min(sample_due, now + 150);
+      }
+    }
     note(status.measure,sizeof(status.measure),
       !good ? "No valid 0x11 measurement" :
       !status.power.known ? "Display power unavailable" :
@@ -265,8 +276,9 @@ struct Bridge : Plan {
     if (q.op == RGB || q.op == TUBES || q.op == AUTO) {
       // Turning the tubes off or waking them does not require a colour write.
       bool need_level = q.op == TUBES && q.on &&
-                        (!status.meter.valid || status.power.throttled || !status.meter.on_time ||
-                         q.level != status.meter.level);
+                        (status.tube_target >= 0 || !status.meter.valid || status.power.throttled ||
+                         !status.meter.on_time || q.level != status.meter.level);
+      if (q.op == TUBES || q.op == AUTO) status.tube_target = -1;
       if (q.op == TUBES && (!q.on || !status.power.known || !status.power.awake)) {
         ok = feature(q,tx) && bus.exchange(tx,rx);
         if (ok) { status.power.known = false; power_due = 0; }
@@ -283,8 +295,7 @@ struct Bridge : Plan {
         report_action(q,true,"already at this level");
         return;
       }
-      if ((q.op==TUBES || (q.op==RGB && q.effect && q.on))
-          && !get_lamps()) {
+      if (q.op == TUBES && !get_lamps()) {
         report_action(q,false,"lighting settings unavailable");
         recheck_lighting();
         return;
@@ -299,12 +310,13 @@ struct Bridge : Plan {
         recheck_lighting();
         return;
       }
-      if (ok && q.op == RGB) {
+      if (ok && q.op == TUBES) {
+        status.tube_target = q.level;
+        tube_deadline = NixUSB::ms() + 2000;
+      } else if (ok && q.op == RGB) {
         last_rgb = q;
-        status.manual_effect = q.on ? q.effect : 0;
       } else if (ok && q.op == AUTO) {
         last_rgb = Request{};
-        status.manual_effect = -1;
       }
       recheck_lighting();
     } else {
@@ -444,10 +456,14 @@ struct Bridge : Plan {
     if (verified) {
       status.verified_at = verified;
       face_due = 0;
-      if (sync_options || sync_save) {
+      if (sync_save) {
         snprintf(status.result, sizeof(status.result),
                  "RTC verified. Options unchanged. Check settings flags 0x%02X, flash status 0x%02X",
                  unsigned(sync_options), unsigned(sync_save));
+      } else if (sync_options) {
+        snprintf(status.result, sizeof(status.result),
+                 "RTC verified. All seven options unchanged. Settings flags 0x%02X. No erase reported (0x00)",
+                 unsigned(sync_options));
       } else clock_note("Verified by NIX6. All seven option bytes match");
       publish();
     } else if (blocked) {

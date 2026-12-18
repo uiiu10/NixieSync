@@ -116,12 +116,11 @@ const lighting = `
     <div class="subsection">
       ${toggle("led-power","RGB backlight")}
       ${range("led-level","Brightness",100)}
-      <div class="readback"><span>Measured RGB · 0–255</span><b data-value="actualRGB">—</b></div>
+      <div class="readback"><span>Measured RGB</span><b data-value="actualRGB">—</b></div>
     </div>
   </div>
   <div class="colour-row">
     <label class="field">Backlight colour<span class="picker"><input id="colour" type="color" aria-label="Backlight colour" disabled><span id="colour-label">—</span></span></label>
-    <label class="field">Colour cycle<select id="effect" disabled><option>Waiting for backlight</option></select></label>
   </div>
   <div class="panel-foot">${button("auto","Restore automatic lighting")}</div>`;
 
@@ -139,7 +138,6 @@ function antiRow([key,label,options]) {
     <label for="anti-${key}">${label}</label>
     <div class="anti-choice"><select id="anti-${key}" disabled>${list}</select>
     ${key === "pattern" ? '<button type="button" id="anti-run" disabled>Run Now</button>' : ""}</div>
-    ${key === "after" ? '<small id="anti-cycling" hidden>LED cycling takes precedence over this setting.</small>' : ""}
   </div>`;
 }
 const antiPanel = `
@@ -364,8 +362,6 @@ function renderAnti() {
     $("anti-row-"+key).hidden = !enabled && !(key === "pattern" && antiStop);
     $("anti-"+key).disabled = !edit || !enabled;
   }
-  const led = state.get("led");
-  $("anti-cycling").hidden = !(led?.value === "ON" && led.effect && led.effect !== "None");
   const run = $("anti-run");
   put(run,antiStop ? "Stop" : "Run Now");
   run.dataset.stop = String(antiStop);
@@ -678,15 +674,6 @@ function renderLights() {
     $("colour").value = "#000000";
     put($("colour-label"),"—");
   }
-  const effect = $("effect");
-  const names = led?.effects || [];
-  const signature = JSON.stringify(names);
-  if (effect.dataset.options !== signature) {
-    effect.dataset.options = signature;
-    effect.replaceChildren(...(names.length ? names.map(name => new Option(
-      name === "None" ? "Static colour" : name.replace("Colour cycle · ","Cycle · "), name)) : [new Option("Waiting for backlight","")]));
-  }
-  if (names.includes(led?.effect)) effect.value = led.effect;
   const levels = [];
   if (usbReady() && state.has("tubes")) levels.push(lightOn("tubes") ? "Tubes on" : "Tubes off");
   if (usbReady() && led) levels.push(lightOn("led") ? "LEDs on" : "LEDs off");
@@ -740,8 +727,8 @@ function renderEnabled() {
   }
   $("override-form").querySelector("[type=submit]").disabled = !(ready && ["show","digits","hold"].every(k=>state.has(k)));
   $("timer-form").querySelector("[type=submit]").disabled = !(ready && ["start","duration"].every(k=>state.has(k)));
-  for (const [id,key] of Object.entries({"tube-power":"tubes","tube-step":"tubes","led-power":"led","led-level":"led",colour:"led",effect:"led",digits:"digits",hold:"hold",duration:"duration"})) {
-    $(id).disabled = !ready || !state.has(key) || (id === "effect" && !state.get("led")?.effects?.length);
+  for (const [id,key] of Object.entries({"tube-power":"tubes","tube-step":"tubes","led-power":"led","led-level":"led",colour:"led",digits:"digits",hold:"hold",duration:"duration"})) {
+    $(id).disabled = !ready || !state.has(key);
   }
 }
 function redraw(key) {
@@ -912,10 +899,14 @@ async function perform(key, run) {
     else if (awaiting?.key === key) notice(key === "sync" ? "Sync requested. Waiting for verification." : "Command sent. Waiting for the clock.");
   } catch (error) {
     awaiting = null;
+    if (key === "led" || key === "tubes") renderLights();
     notice(error.name === "AbortError" ? "The bridge took too long to reply. Check the clock state before retrying." : error.message,true);
   } finally {
     busy = false;
-    redraw();
+    // HTTP confirms queueing. The matching light state may arrive later.
+    // Repainting from the previous event here would undo a slider gesture.
+    if (key === "led" || key === "tubes") renderEnabled();
+    else redraw();
     if (generation === session && focused instanceof HTMLElement && !focused.disabled && document.activeElement === document.body) {
       focused.focus({preventScroll:true});
     }
@@ -973,13 +964,12 @@ for (const [id,key,steps] of [["tube-step","tubes",8],["led-level","led",100]]) 
   });
   input.addEventListener("pointercancel",() => { changingRange.delete(id); renderLights(); });
 }
-$("effect").addEventListener("change",e => setLight("led",true,{effect:e.target.value}));
 $("colour").addEventListener("change",e => {
   const [r,g,b] = e.target.value.slice(1).match(/../g).map(s=>parseInt(s,16));
   const peak = Math.max(r,g,b);
   if (!peak) return setLight("led",false);
   const scale = c => Math.round(c*255/peak);
-  return setLight("led",true,{r:scale(r),g:scale(g),b:scale(b),brightness:peak,effect:"None"});
+  return setLight("led",true,{r:scale(r),g:scale(g),b:scale(b),brightness:peak});
 });
 connect();
 setInterval(() => {

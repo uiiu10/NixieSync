@@ -82,28 +82,3 @@ light:
     web_server:
       sorting_group_id: group_lighting
       sorting_weight: 2
-    effects:
-      - lambda:
-          name: "Colour cycle · 24 h"
-          update_interval: 24h
-          lambda: '(void) initial_run;'
-      - lambda:
-          name: "Colour cycle · 1 h"
-          update_interval: 24h
-          lambda: '(void) initial_run;'
-      - lambda:
-          name: "Colour cycle · 30 min"
-          update_interval: 24h
-          lambda: '(void) initial_run;'
-      - lambda:
-          name: "Colour cycle · 2 min"
-          update_interval: 24h
-          lambda: '(void) initial_run;'
-      - lambda:
-          name: "Colour cycle · 1 min"
-          update_interval: 24h
-          lambda: '(void) initial_run;'
-      - lambda:
-          name: "Colour cycle · 10 s"
-          update_interval: 24h
-          lambda: '(void) initial_run;'

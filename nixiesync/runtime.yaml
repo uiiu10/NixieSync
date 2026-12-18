@@ -38,7 +38,7 @@ interval:
           if (!started) {
             started = true;
             id(ntp_host_name).publish_state("${ntp_server}");
-            id(bridge_version).publish_state("3.3.1 (dev)");
+            id(bridge_version).publish_state("3.3.2 (dev)");
             link.status.anti.stop_pending = id(anti_stop_pending);
             SavedZone saved{};
             if (zone_store.load(&saved) && saved.name[sizeof(saved.name)-1] == 0)
@@ -63,7 +63,7 @@ interval:
           using Req = Controls::Request;
           static Req dimmer[2];
           static int64_t defer_until[2]{};
-          static int64_t mirror_after = 0;
+          static int64_t mirror_after[2]{};
           if (!id(route_action)) {
             id(route_action) = [](const char *name) {
               using C = Controls;
@@ -137,19 +137,16 @@ interval:
                 if (channel) {
                   float brightness = color.get_brightness();
                   float ratio = brightness * color.get_color_brightness();
-                  q.level = C::channel(brightness);
-                  if (!q.level && q.on) q.level=1;
                   q.r = C::channel(color.get_red()*ratio);
                   q.g = C::channel(color.get_green()*ratio);
                   q.b = C::channel(color.get_blue()*ratio);
-                  q.effect = uint8_t(lamp->get_current_effect_index());
                 } else {
                   int value = int(color.get_brightness()*8.0f + 0.5f);
                   q.level = value < 1 ? 0 : value > 8 ? 7 : value-1;
                 }
                 dimmer[channel] = q;
                 defer_until[channel] = NixUSB::ms()+180;
-                mirror_after = NixUSB::ms()+480;
+                mirror_after[channel] = NixUSB::ms()+480;
                 return;
               }
               if (!strcmp(name,"SHOW")) {
@@ -167,7 +164,7 @@ interval:
               } else if (!strcmp(name,"AUTO")) {
                 q.op = C::AUTO;
                 defer_until[0] = defer_until[1] = 0;
-                mirror_after = NixUSB::ms()+250;
+                mirror_after[0] = mirror_after[1] = NixUSB::ms()+250;
               } else if (!strcmp(name,"DATE")) q.op = C::DATE;
               else if (!strcmp(name,"TEMP")) q.op = C::TEMP;
               else if (!strcmp(name,"CLEAR")) q.op = C::CLEAR;
@@ -227,7 +224,7 @@ interval:
               update(id(anti_reply), message);
             }
             if (session_changed) {
-              defer_until[0] = defer_until[1] = mirror_after = 0;
+              defer_until[0] = defer_until[1] = mirror_after[0] = mirror_after[1] = 0;
               update(id(actual_led),"-");
               update(id(observed_level),"-");
             }
@@ -281,44 +278,34 @@ interval:
                        power.known && !power.awake ? "Off" : "-");
                 snprintf(live_buf,sizeof(live_buf),"%d, %d, %d",int(m.red),int(m.green),int(m.blue));
                 update(id(actual_led),live_buf);
-                // Light calls publish to Home Assistant, guarded against queueing a USB write.
-                if ((report || incoming.light_rev != display.light_rev) &&
-                    incoming.connected && NixUSB::ms() >= mirror_after) {
+                // Tube feedback is web-only. Keep it independent of the slower
+                // HA polls and never echo a mirrored state back over USB.
+                if (incoming.connected) {
+                  const auto now_ms = NixUSB::ms();
                   id(mirroring_clock) = true;
                   const auto &tube = id(tube_light).remote_values;
                   float level = (m.level+1)/8.0f;
-                  if (power.known && (tube.is_on()!=power.awake ||
+                  if (power.known && incoming.tube_target < 0 && now_ms >= mirror_after[0] &&
+                      (tube.is_on()!=power.awake ||
                       (incoming.level_known() && fabsf(tube.get_brightness()-level)>0.002f))) {
                     auto power_call = id(tube_light).make_call();
                     if (incoming.level_known()) power_call.set_brightness(level);
                     power_call.set_state(power.awake).set_save(false).perform();
                   }
-                  {
+                  if ((report || incoming.light_rev != display.light_rev) && now_ms >= mirror_after[1]) {
                     uint8_t maximum = m.peak();
-                    uint32_t effect = incoming.manual_effect >= 0 ?
-                                      unsigned(incoming.manual_effect) : unsigned(incoming.lamps.cycle);
                     const bool disabled = incoming.lamps.known && (incoming.lamps.led_options & 0x80);
-                    if (disabled) effect = 0;
-                    bool lit = !disabled && (maximum > 0 || effect > 0);
+                    const bool lit = !disabled && maximum > 0;
                     const auto &led = id(led_light).remote_values;
-                    float br = m.led_brightness(effect != 0);
+                    float br = m.led_brightness(incoming.static_rgb31, led.get_brightness());
                     float factor = maximum ? 1.0f/maximum : 0;
                     float red = m.red*factor, green=m.green*factor, blue=m.blue*factor;
-                    bool static_change = lit && maximum && effect==0 &&
+                    bool color_changed = lit &&
                        (fabsf(led.get_red()-red)>0.004f || fabsf(led.get_green()-green)>0.004f ||
                         fabsf(led.get_blue()-blue)>0.004f || fabsf(led.get_brightness()-br)>0.004f);
-                    // Use the cycle dimmer, never the instantaneous hue of an
-                    // animation, to keep a running effect's slider stable.
-                    if (effect && (!m.cycle_dim || m.cycle_dim > 31))
-                      br = incoming.lamps.known ? (incoming.lamps.presets[0] >> 3) / 31.0f : 0;
-                    bool cycle_change = effect && br > 0 && fabsf(led.get_brightness()-br)>0.004f;
-                    if (led.is_on()!=lit || static_change || cycle_change ||
-                        id(led_light).get_current_effect_index()!=effect) {
+                    if (led.is_on()!=lit || color_changed) {
                       auto color_call=id(led_light).make_call();
-                      if (lit && maximum && !effect) {
-                        color_call.set_rgb(red,green,blue).set_color_brightness(1.0f).set_brightness(br);
-                      } else if (effect && br > 0) color_call.set_brightness(br);
-                      if (effect != id(led_light).get_current_effect_index()) color_call.set_effect(effect);
+                      if (lit) color_call.set_rgb(red,green,blue).set_color_brightness(1.0f).set_brightness(br);
                       color_call.set_state(lit).set_save(false).perform();
                     }
                   }

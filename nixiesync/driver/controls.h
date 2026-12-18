@@ -24,7 +24,7 @@ struct Controls : Protocol {
     uint8_t digits[6]{};
     uint8_t dot = 0, duration = 0;
     bool on = false;
-    uint8_t level = 0, r = 0, g = 0, b = 0, effect = 0;
+    uint8_t level = 0, r = 0, g = 0, b = 0;
   };
   // @ + eight hex digits identifying one tab + 0 (closed), 1 (live) or 2 (fast).
   static bool parse_view(const char *s, Request &q) {
@@ -47,19 +47,24 @@ struct Controls : Protocol {
     uint16_t mv = 0, on_time = 0;
     bool night = false, valid = false;
     uint8_t level = 0, red = 0, green = 0, blue = 0;
-    uint8_t static_dim = 0, cycle_dim = 0;
+    uint8_t static_dim = 0;
     uint8_t peak() const { return std::max(red, std::max(green, blue)); }
-    float led_brightness(bool cycling) const {
-      // The dimmer and colour channels have different resolutions. Do not
-      // multiply in another dimming correction. When the active dimmer is
-      // unavailable, estimate the level from the measured colour alone.
-      const uint8_t dim = cycling ? cycle_dim : static_dim;
-      return dim && dim <= 31 ? dim / 31.0f : peak() / 255.0f;
+    float led_brightness(bool static_rgb31, float current = 0) const {
+      // NIX6 v1.9 scales the static channels themselves. The separate dimmer
+      // can remain at full scale, even when the active RGB has been halved.
+      if (static_rgb31 && peak() <= 31) {
+        // Keep a requested percentage when it already represents this step.
+        // For example, 50% and 16/31 select the same physical intensity.
+        if (peak() && Controls::channel(current) == peak()) return current;
+        return peak() / 31.0f;
+      }
+      // Leave wider samples and other firmware on the byte-range path.
+      return static_dim && static_dim <= 31 ? static_dim / 31.0f : peak() / 255.0f;
     }
   };
   struct Lamps {
     bool known = false;
-    uint8_t presets[3]{}, shift = 0, cycle = 0, led_options = 0;
+    uint8_t presets[3]{}, led_options = 0;
   };
   static const char *title(Op op) {
     switch (op) {
@@ -148,9 +153,9 @@ struct Controls : Protocol {
     // Midpoints between the NIX6's eight native brightness steps.
     const uint16_t edges[] = {3250,5500,9500,15000,20000,24000,28750};
     for (auto cutoff : edges) if (v.on_time > cutoff) ++v.level;
-    // Live GRB bytes use the full byte range. Only requests use 5-bit RGB.
+    // Preserve the original channel bytes for diagnostics on every revision.
     v.green = p[48]; v.red = p[49]; v.blue = p[50];
-    v.static_dim = p[51]; v.cycle_dim = p[52];
+    v.static_dim = p[51];
     v.valid = true;
     out = v;
     return true;
@@ -158,9 +163,7 @@ struct Controls : Protocol {
   static bool lighting(const uint8_t *p, Lamps &v) {
     if (p[0] != 9 || p[1] != 0 || !nix_valid_packet(p)) return false;
     memcpy(v.presets, p+6, 3);
-    v.shift = p[13] >> 6;
     v.led_options = p[16];
-    v.cycle = (p[16] & 8) && (p[16] & 7) < 6 ? 1 + (p[16] & 7) : 0;
     v.known = true;
     return true;
   }
@@ -180,15 +183,7 @@ struct Controls : Protocol {
         p[20] = 3;
       }
       const Request &color = q.op == RGB ? q : manual;
-      if (color.op == RGB && color.on && color.effect) {
-        if (color.effect > 6 || !v.known || color.level < 1 || color.level > 31) return false;
-        for (int i=0; i<3; ++i) {
-          uint8_t preset = v.presets[i] & 7;
-          p[6+i] = uint8_t((color.level << 3) | (preset ? preset : 4));
-        }
-        p[16] = 8 | (color.effect - 1);
-        p[17] = 128 | v.shift;
-      } else if (color.op == RGB) {
+      if (color.op == RGB) {
         if ((color.r | color.g | color.b) > 31) return false;
         if (color.on) { p[2]=color.g; p[3]=color.r; p[4]=color.b; }
         p[5]=1;

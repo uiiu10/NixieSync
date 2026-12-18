@@ -1,6 +1,6 @@
 # NixieSync
 
-**v3.3.1 · Development** | [Device configuration](nix6.yaml) | [Raw YAML](https://raw.githubusercontent.com/uiiu10/NixieSync/main/nix6.yaml)
+**v3.3.2 · Development** | [Device configuration](nix6.yaml) | [Raw YAML](https://raw.githubusercontent.com/uiiu10/NixieSync/main/nix6.yaml)
 
 NixieSync keeps a [NIX labs NIX6](https://nixlabs.com.au/nix6/) clock on local time using an external ESP32-S3. The S3 gets network time over Wi-Fi, sets the clock over USB and reads it back to verify each sync. The clock stays sealed and runs its original firmware.
 
@@ -72,6 +72,7 @@ Add the bridge through the [ESPHome integration](https://www.home-assistant.io/i
 | --- | --- |
 | The clock lights up but USB stays disconnected | Check the host port and try a known USB data cable. A charge-only cable can power the tubes. |
 | The last verified sync hasn’t advanced | Open **Diagnostics → Bridge & network time**. Check **NTP status** for a network reply and **Clock sync status** for USB verification. |
+| Sync is verified with settings flags `0x06` and flash status `0x00` | The time matched and all seven option bytes were unchanged. The clock reported no erase or error. A write of unchanged data is still possible. No manual retry is needed. |
 | The hour is wrong | Check the saved zone above the digits. Changing the browser’s zone won’t overwrite it. This version has no dashboard control to reset the zone. |
 | The dashboard won’t open | Check the S3’s IP address and use HTTP on a trusted local network. Keep the dashboard off the public internet. |
 
@@ -81,9 +82,16 @@ The [USB driver](nixiesync/driver/) checks that all seven settings bytes stay un
 
 NixieSync is an independent project. The [NIX labs NIX+ source](https://github.com/nix-labs/nix_plus) provided a reference for clock protocol fields.
 
-The ESP32-S3 build has been tested with ESPHome 2026.11.2, simulated USB responses and a browser. Physical verification of the v3.3.1 changes is pending.
+The ESP32-S3 build has been tested with ESPHome 2026.11.2, simulated USB responses and a browser. The v3.3.2 slider fixes still need verification on a physical clock.
 
 ## Changes
+
+### v3.3.2
+
+- Use the measured RGB channels for brightness on NIX6 firmware v1.9. The dashboard and Home Assistant keep the requested percentage when it matches the clock’s brightness step.
+- Keep the tube slider at the selected level during a fade. **Estimated level** follows the tubes. After two seconds the slider can follow the measured level again if the clock missed the target.
+- Remove the unreliable backlight colour cycle from the dashboard and Home Assistant. Static RGB, automatic lighting and the clock’s anti-poisoning options remain available.
+- Clarify the sync result when the clock returns settings flags. The hourly schedule and USB time command are unchanged.
 
 ### v3.3.1
 

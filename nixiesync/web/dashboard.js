@@ -36,6 +36,8 @@ const entities = {
   tubes: "light/Display",
   led: "light/RGB Backlight",
   auto: "button/Restore automatic lighting",
+  coloursCommand: "text/LED colours command",
+  coloursReply: "text_sensor/LED colours reply",
   nightCommand: "text/Night settings command",
   nightReply: "text_sensor/Night settings reply",
   antiCommand: "text/Anti-poisoning command",
@@ -68,6 +70,7 @@ const entities = {
 };
 const iconPaths = {
   clock: "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM12 6V12H17",
+  palette: "M12 2A10 10 0 1 0 12 22C15 22 15 19 14 18C13 16 14 15 16 15H18C24 15 24 2 12 2ZM7 11a.7 .7 0 1 1-1.4 0a.7 .7 0 1 1 1.4 0M11 7a.7 .7 0 1 1-1.4 0a.7 .7 0 1 1 1.4 0M17 8a.7 .7 0 1 1-1.4 0a.7 .7 0 1 1 1.4 0",
   spark: "M10 3L12.6 10L19 12.5L12.6 15L10 22L7.4 15L1 12.5L7.4 10ZM19 1V7M16 4H22",
   bolt: "M14 2L4 14L11 15L10 22L20 9L13 8Z",
   sync: "M20 9A8 8 0 0 0 6 6L3 9 M3 4V9H8 M4 15A8 8 0 0 0 18 18L21 15 M21 20V15H16",
@@ -185,7 +188,7 @@ const preferences = `
     </div>
   </div>`;
 
-function nightMenu(id,label,options) {
+function choiceMenu(id,label,options) {
   return `<label for="${id}">${label}</label>
     <div class="anti-choice"><select id="${id}" disabled>
       ${options.map((text,i) => `<option value="${i}">${text}</option>`).join("")}
@@ -194,8 +197,55 @@ function nightMenu(id,label,options) {
 function nightTime(id,label) {
   const slots = Array.from({length:96},(_,i) =>
     String(Math.floor(i/4)).padStart(2,"0") + ":" + String(i%4*15).padStart(2,"0"));
-  return `<div>${nightMenu(id,label,[...slots,"Choose a time"])}</div>`;
+  return `<div>${choiceMenu(id,label,[...slots,"Choose a time"])}</div>`;
 }
+const channels = ["Red","Green","Blue"];
+const screens = ["Time","Date","Temperature"];
+const palette = ["Red","Green","Blue","Yellow","Cyan","Magenta","White","Custom"];
+const coloursPanel = `
+  <details id="led-colours" class="panel pref-panel">
+    <summary>
+      <span class="panel-icon">${icon("palette")}</span><h3>LED Colours</h3><span class="chev" aria-hidden="true"></span>
+      <span class="anti-description">Choose a colour and brightness for each screen. All screens set to Custom share one colour.</span>
+    </summary>
+    <div class="panel-body">
+      <div id="colours-fields" hidden>
+        <div class="anti-row">
+          <h4>Custom RGB colour</h4>
+          <div class="rgb-editor">
+            <div class="rgb-sliders">${channels.map((name,i) => `
+              <div class="rgb-channel">
+                <label for="custom-${i}">${name[0]}</label>
+                <input type="range" id="custom-${i}" aria-label="${name}" min="0" max="31" disabled>
+                <output id="custom-${i}-out" for="custom-${i}"></output>
+              </div>`).join("")}</div>
+            <div class="rgb-preview"><div id="colour-swatch"></div>Preview<span id="colour-hex"></span></div>
+          </div>
+        </div>
+        <div class="anti-row">
+          <h4>Screen assignments</h4>
+          ${screens.map((name,i) => `
+            <div class="screen-profile">
+              <div>${choiceMenu("screen-"+i,name+" screen",palette)}</div>
+              <div class="range-row">
+                <label for="screen-level-${i}">Brightness</label>
+                <output id="screen-level-${i}-out" for="screen-level-${i}"></output>
+                ${icon("sun")}<input type="range" id="screen-level-${i}" aria-label="${name} brightness" min="0" max="31" disabled>
+              </div>
+            </div>`).join("")}
+        </div>
+      </div>
+      <div class="panel-foot" id="colours-footer">
+        <span id="colours-status" role="status">Waiting for the clock</span>
+        <button type="button" class="button quiet" id="colours-retry" hidden>Read again</button>
+        <div class="actions" id="colours-actions" hidden>
+          <button type="button" class="button quiet" id="colours-discard">Discard</button>
+          <button type="button" class="button primary" id="colours-apply">Apply Changes</button>
+        </div>
+      </div>
+    </div>
+  </details>`;
+
 const nightPanel = `
   <details id="night-mode" class="panel pref-panel">
     <summary>
@@ -211,11 +261,11 @@ const nightPanel = `
         </div>
         <div class="anti-row">
           <h4>Night-time LEDs</h4>
-          ${nightMenu("night-led","LED behaviour at night",["LEDs off","Low (15% preset)","50%","No change"])}
+          ${choiceMenu("night-led","LED behaviour at night",["LEDs off","Low (15% preset)","50%","No change"])}
         </div>
         <div class="anti-row">
           <h4>Night-time detection</h4>
-          ${nightMenu("night-method","Detection method",["Based on ambient light sensor","Fixed schedule"])}
+          ${choiceMenu("night-method","Detection method",["Based on ambient light sensor","Fixed schedule"])}
           <div id="night-ambient">
             <button type="button" id="night-measure" disabled>${icon("lamp")}Measure Current Light Level</button>
             ${range("night-threshold","Night threshold",255)}
@@ -360,15 +410,12 @@ document.querySelector("esp-app").innerHTML = `
     <p id="calendar">Waiting for the clock</p>
   </div><div class="sync-box"><h2>Last verified sync</h2><div class="verified" id="verified">—</div>
     <span id="verified-date"></span>
-    <div class="clock-format" role="radiogroup" aria-label="Time format">
-      <label><input type="radio" name="hours" value="12" disabled>12 hour</label>
-      <label><input type="radio" name="hours" value="24" disabled>24 hour</label>
-    </div>
     <div class="sync-action">${button("sync","Sync now","primary","sync")}</div></div></section>
   <div class="strip">${sensorTile("thermometer","Temperature","temperature")}${sensorTile("sun","Ambient light","ambient")}${sensorTile("mode","Light mode","mode")}</div>
   <section id="controls" class="section"><h2 class="section-title">Clock controls</h2>
     ${preferences}
     ${nightPanel}
+    ${coloursPanel}
     ${panel("lighting","lamp","Display & backlight","p-lighting",lighting,true)}
     ${antiPanel}
     ${panel("override","digits","Display override","p-override",overrides)}
@@ -480,6 +527,144 @@ function notice(message, error = false, source = "") {
 const raw = key => state.get(key)?.value;
 const usbReady = () => connected && raw("usb") === true;
 
+function requestId() {
+  return (crypto.getRandomValues(new Uint32Array(1))[0] || 1).toString(16).padStart(8,"0");
+}
+
+// The preview is entirely local. Never source a profile from the live RGB light.
+const colourFields = [...$("colours-fields").querySelectorAll("input,select")];
+let colourBase = "", colourSession = "", colourPending = null, colourConflict = false;
+let colourMessage = "", colourError = false;
+function validColours(s) {
+  return typeof s === "string" && /^(?:[0-2]\d|3[01]){3}(?:[0-7](?:[0-2]\d|3[01])){3}$/.test(s);
+}
+function fillColours(s) {
+  for (let i=0; i<3; ++i) {
+    $("custom-"+i).value = Number(s.slice(2*i,2*i+2));
+    $("screen-"+i).value = s[6+3*i];
+    $("screen-level-"+i).value = Number(s.slice(7+3*i,9+3*i));
+  }
+}
+function colourValues() {
+  const pair = id => $(id).value.padStart(2,"0");
+  return channels.map((_,i) => pair("custom-"+i)).join("") +
+    screens.map((_,i) => $("screen-"+i).value + pair("screen-level-"+i)).join("");
+}
+function previewColours() {
+  const hex = "#" + channels.map((_,i) => {
+    const value = $("custom-"+i).value;
+    put($("custom-"+i+"-out"),value);
+    put($("screen-level-"+i+"-out"),$("screen-level-"+i).value + " / 31");
+    return Math.round(+value * 255 / 31).toString(16).padStart(2,"0");
+  }).join("").toUpperCase();
+  $("colour-swatch").style.backgroundColor = hex;
+  put($("colour-hex"),hex);
+}
+function renderColours() {
+  const known = usbReady() && !!colourBase;
+  const ready = known && !busy && !colourPending;
+  const dirty = known && colourValues() !== colourBase;
+  $("colours-fields").hidden = !known;
+  for (const field of colourFields) field.disabled = !ready;
+  $("colours-actions").hidden = !(dirty || colourConflict);
+  $("colours-apply").disabled = !ready || !dirty || colourConflict;
+  $("colours-discard").disabled = !!colourPending || !usbReady();
+  $("colours-retry").hidden = !usbReady() || known || !!colourPending;
+  const status = !usbReady() ? "Waiting for the clock" :
+    colourPending ? (colourPending.action === "R" ? "Reading saved colours…" : "Saving and verifying…") :
+    colourConflict ? "Colours changed in another tab. Discard your edits to reload." :
+    colourMessage || (dirty ? "Preview only. Apply to save these colours." : "");
+  $("colours-status").dataset.error = String(colourConflict || colourError);
+  put($("colours-status"),status);
+  $("colours-footer").hidden = known && !dirty && !status;
+}
+function resetColours(message = "") {
+  clearTimeout(colourPending?.timer);
+  colourPending = null;
+  colourSession = colourBase = "";
+  colourConflict = false;
+  colourMessage = message;
+  colourError = !!message;
+  renderColours();
+}
+function sendColours(action) {
+  if (!usbReady() || colourPending) return;
+  const id = requestId();
+  let value = "L" + action + id;
+  const desired = colourValues();
+  if (action === "R") {
+    resetColours();
+  } else {
+    if (action !== "A" || busy || colourConflict || !colourBase || !colourSession ||
+        desired === colourBase || !validColours(desired)) return;
+    value += colourSession + colourBase + desired;
+  }
+  const fail = () => {
+    if (colourPending?.id === id) resetColours("No confirmed reply. Read again to check the clock.");
+  };
+  colourPending = {id,action,desired,timer:setTimeout(fail,15000)};
+  renderColours();
+  request("coloursCommand","set",{value},generation).catch(fail);
+}
+function acceptColours(value) {
+  if (!usbReady()) return;
+  let data;
+  try { data = JSON.parse(value); } catch { return; }
+  const token = s => typeof s === "string" && /^[0-9a-f]{8}$/.test(s) && s !== "00000000";
+  if (!data || !token(data.id) || !token(data.session) || ![0,1].includes(data.ok) ||
+      typeof data.message !== "string" || (data.values !== "" && !validColours(data.values))) return;
+  if (colourPending?.id !== data.id) {
+    // A peer's read or verified save must never overwrite a local edit.
+    if (colourPending || !colourBase || data.session !== colourSession ||
+        !data.values || data.values === colourBase) return;
+    if (colourValues() !== colourBase) {
+      colourConflict = true;
+      renderColours();
+      return;
+    }
+    colourMessage = "Updated from the clock.";
+    colourError = false;
+  } else {
+    const {action,desired} = colourPending;
+    if (action === "A" && data.session !== colourSession) {
+      resetColours("Clock connection changed. Read the settings again.");
+      return;
+    }
+    clearTimeout(colourPending.timer);
+    colourPending = null;
+    colourMessage = data.message;
+    colourError = !data.ok;
+    if (data.ok && (!data.values || (action === "A" && desired !== data.values))) {
+      colourMessage = "Colours could not be verified. Check the clock.";
+      colourError = true;
+    }
+  }
+  colourBase = data.values;
+  colourSession = data.session;
+  colourConflict = false;
+  if (colourBase) {
+    fillColours(colourBase);
+    previewColours();
+  }
+  renderColours();
+}
+function openColours() {
+  if ($("led-colours").open && usbReady() && !colourPending &&
+      (!colourBase || colourBase === colourValues())) sendColours("R");
+}
+$("led-colours").addEventListener("toggle",openColours);
+$("colours-retry").addEventListener("click",() => sendColours("R"));
+$("colours-discard").addEventListener("click",() => sendColours("R"));
+$("colours-apply").addEventListener("click",() => sendColours("A"));
+for (const field of colourFields) {
+  field.addEventListener(field.type === "range" ? "input" : "change",() => {
+    colourMessage = "";
+    colourError = false;
+    previewColours();
+    renderColours();
+  });
+}
+
 // The clock owns these settings. Opening the panel and sampling light are
 // read-only operations. Only Apply submits the original and edited values.
 const nightFields = [...$("night-fields").querySelectorAll("input,select,button")];
@@ -570,7 +755,7 @@ function nightFailed(id,message) {
 }
 function sendNight(action) {
   if (!usbReady() || nightPending) return;
-  const id = (crypto.getRandomValues(new Uint32Array(1))[0] || 1).toString(16).padStart(8,"0");
+  const id = requestId();
   let value = "N" + action + id;
   const desired = nightValues();
   if (action === "R") {
@@ -721,7 +906,7 @@ function antiFailed(id,message) {
 }
 function sendAnti(action) {
   if (antiPending || !usbReady()) return;
-  const id = (crypto.getRandomValues(new Uint32Array(1))[0] || 1).toString(16).padStart(8,"0");
+  const id = requestId();
   let value = "!" + action + id;
   if (action !== "R") {
     if (!antiSession || (action !== "S" && !antiBase)) return;
@@ -993,23 +1178,14 @@ for (const [i,inputs] of prefInputs.entries()) {
     if (next[8] === "0") next[9] = base[9];
     const values = next.join("");
     draft = values === base ? null : {session:clock.session,base,values};
-    renderFormats();
+    renderPreferences();
   });
 }
 $("pref-discard").addEventListener("click",() => {
-  if (!formatPending) { draft = null; renderFormats(); }
+  if (!formatPending) { draft = null; renderPreferences(); }
 });
-$("pref-apply").addEventListener("click",() => {
-  if (draft && livePrefs() && !settingsIssue()) sendFormat(null);
-});
+$("pref-apply").addEventListener("click",savePreferences);
 
-function renderFormats() {
-  renderPreferences();
-  for (const input of formatInputs) {
-    input.checked = Number(input.value) === clock?.hours;
-    input.disabled = !(usbReady() && clock?.hours && !busy && !formatPending && !draft);
-  }
-}
 function renderClock() {
   const live = usbReady() && clock;
   const wall = live && clock.stamp && stamp(clock.stamp + " RTC");
@@ -1031,7 +1207,7 @@ function renderClock() {
   put($("verified"),last && clock?.hours ? clockParts(last.time).full : "—");
   put($("verified-date"),last ? syncDate.format(last.date) + " · " + last.zone : "");
   bindings.get("ntpSample")?.forEach(node => put(node,calendarText(displayState("ntpSample"))));
-  renderFormats();
+  renderPreferences();
 }
 
 function dropClock() {
@@ -1051,11 +1227,14 @@ function receiveClock(value) {
   }
   if (draft && draft.session !== data.session) draft = null;
   clock = data;
+  if (colourSession && colourSession !== data.session) {
+    resetColours();
+    openColours();
+  }
   clearTimeout(staleClock);
   staleClock = setTimeout(dropClock,4200);
   if (formatPending && data.id === formatPending.id && data.session === formatPending.session) {
-    const confirmed = data.ok === 1 && (formatPending.values ?
-      livePrefs() === formatPending.values : data.hours === formatPending.hours);
+    const confirmed = data.ok === 1 && livePrefs() === formatPending.values;
     draft = null;
     clearTimeout(formatPending.timer);
     formatPending = null;
@@ -1082,13 +1261,10 @@ function clearClock() {
   formatPending = null;
   dropClock();
 }
-async function sendFormat(hours) {
-  renderFormats(); // Keep the overview on the previous selection until readback.
-  if (!clock?.hours || !usbReady() || busy || formatPending) return;
-  if (hours === null ? (!draft || settingsIssue()) : (draft || clock.hours === hours)) return;
-  const id = (crypto.getRandomValues(new Uint32Array(1))[0] || 1).toString(16).padStart(8,"0");
-  const value = draft ? "S" + id + clock.session + draft.base + draft.values :
-    String(hours) + id + clock.session;
+async function savePreferences() {
+  if (!draft || !livePrefs() || settingsIssue() || busy || formatPending) return;
+  const id = requestId();
+  const value = "S" + id + draft.session + draft.base + draft.values;
   const fail = message => {
     if (formatPending?.id !== id) return;
     clearTimeout(formatPending.timer);
@@ -1098,14 +1274,12 @@ async function sendFormat(hours) {
     watchClock();
     notice(message,true);
   };
-  formatPending = {id,hours,session:clock.session,values:draft?.values,
+  formatPending = {id,session:draft.session,values:draft.values,
     timer:setTimeout(() => fail("No confirmation from the clock. Check its display."),12000)};
-  renderFormats();
+  renderPreferences();
   try { await request("clockRequest","set",{value},generation); }
   catch (error) { fail(error.message); }
 }
-const formatInputs = [...document.querySelectorAll('input[name="hours"]')];
-for (const input of formatInputs) input.addEventListener("change",() => sendFormat(Number(input.value)));
 document.addEventListener("visibilitychange",() => {
   if (document.hidden) dropClock();
   watchClock();
@@ -1216,10 +1390,11 @@ function renderReadings() {
   $("high-speed").setAttribute("aria-pressed",String(viewMode === 2 && m?.period === 100));
 }
 function renderEnabled() {
-  renderFormats();
+  renderPreferences();
   const ready = usbReady() && !busy;
   renderAnti();
   renderNight();
+  renderColours();
   $("high-speed").disabled = !ready;
   for (const node of document.querySelectorAll("[data-cmd]")) {
     const key = node.dataset.cmd;
@@ -1264,6 +1439,7 @@ function receive(obj) {
     renderDevice();
     return;
   }
+  if (key === "coloursReply") { acceptColours(obj.value); return; }
   if (key === "nightReply") { acceptNight(obj.value); return; }
   if (key === "antiReply") { acceptAnti(obj.value); return; }
   if (key === "time") { receiveClock(obj.value); return; }
@@ -1277,8 +1453,8 @@ function receive(obj) {
   if (key === "usb") {
     if (obj.value && !previous?.value) watchClock();
     if (!obj.value) clearClock();
-    if (obj.value === false) { deviceInfo = null; setSample(null); resetAnti(); resetNight(); }
-    else if (!previous?.value) { openAnti(); openNight(); }
+    if (obj.value === false) { deviceInfo = null; setSample(null); resetAnti(); resetNight(); resetColours(); }
+    else if (!previous?.value) { openAnti(); openNight(); openColours(); }
     checkPanel();
     if (previous?.value === true && obj.value === false) {
       generation++;
@@ -1309,6 +1485,7 @@ function clearRemote() {
   clearClock();
   resetAnti();
   resetNight();
+  resetColours();
   changingRange.clear();
   redraw();
 }

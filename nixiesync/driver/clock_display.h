@@ -44,7 +44,6 @@ struct DisplayOptions {
 // format back. Each request is tied to the USB session that supplied the form.
 struct FormatRequest {
   uint32_t id = 0, session = 0;
-  bool twelve = false, batch = false;
   DisplayOptions expected{}, desired{};
 
   static bool hex8(const char *s, uint32_t &value) {
@@ -58,21 +57,14 @@ struct FormatRequest {
     return value != 0;
   }
   bool parse(const char *s) {
-    // The overview still accepts a single, absolute 12/24 request.
-    // A batch includes both the displayed baseline and the new selections.
-    batch = s[0] == 'S';
-    if (batch) {
-      if (strlen(s) != 37 || !hex8(s+1,id) || !hex8(s+9,session) ||
-          !expected.parse(s+17) || !desired.parse(s+27)) return false;
-      const bool changed_screens = ((desired.first ^ expected.first) & 0x38) ||
-                                   ((desired.second ^ expected.second) & 0x40);
-      if (changed_screens && (desired.first & 0x18) &&
-          !(desired.first & 0x20) && !(desired.second & 0x40)) return false;
-      return true;
-    }
-    if (strlen(s) != 18 || (strncmp(s,"12",2) && strncmp(s,"24",2))) return false;
-    twelve = s[0] == '1';
-    return hex8(s+2, id) && hex8(s+10, session);
+    // Only Apply Changes supplies both the baseline and the complete edit.
+    if (strlen(s) != 37 || s[0] != 'S' || !hex8(s+1,id) || !hex8(s+9,session) ||
+        !expected.parse(s+17) || !desired.parse(s+27)) return false;
+    const bool changed_screens = ((desired.first ^ expected.first) & 0x38) ||
+                                 ((desired.second ^ expected.second) & 0x40);
+    if (changed_screens && (desired.first & 0x18) &&
+        !(desired.first & 0x20) && !(desired.second & 0x40)) return false;
+    return true;
   }
 };
 
@@ -130,7 +122,7 @@ struct ClockDisplay : Protocol {
       observe(nullptr);
       return result(false,"Cannot read the clock. No change sent.");
     }
-    if (q.batch && !q.expected.matches(flags,flags2))
+    if (!q.expected.matches(flags,flags2))
       return result(false,"Settings changed on the clock. Review the latest values.");
 
     // 0x01, subcommand 0 with all RTC fields set to 0xff is settings only.
@@ -138,12 +130,8 @@ struct ClockDisplay : Protocol {
     tx[0] = NIX_SET;
     memset(tx+2, 0xff, 7);
     memcpy(tx+9, before+9, 7);
-    if (q.batch) {
-      tx[9] = q.desired.first;
-      tx[10] = (tx[10] & ~DisplayOptions::SECOND_MASK) | q.desired.second;
-    } else {
-      tx[9] = (tx[9] & ~HOUR_12) | (q.twelve ? HOUR_12 : 0);
-    }
+    tx[9] = q.desired.first;
+    tx[10] = (tx[10] & ~DisplayOptions::SECOND_MASK) | q.desired.second;
     if (nix_options_match(before,tx)) return result(true,"Settings already match.");
     finish(tx);
     const bool received = bus.exchange(tx, ack);
@@ -167,7 +155,7 @@ struct ClockDisplay : Protocol {
     if (!received || !(ack[2] & 2) || (ack[2] & 1))
       return result(false,"No settings-only confirmation. Check the clock.");
     if (!nix_options_match(tx,after)) return result(false,"Clock did not retain the settings.");
-    return result(true,q.batch ? "Settings saved and verified." : "Clock format verified.");
+    return result(true,"Settings saved and verified.");
   }
 };
 

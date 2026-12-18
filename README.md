@@ -1,6 +1,6 @@
 # NixieSync
 
-**v3.6.0 · Development** | [Device configuration](nix6.yaml) | [Raw YAML](https://raw.githubusercontent.com/uiiu10/NixieSync/main/nix6.yaml)
+**v3.7.0 · Development** | [Device configuration](nix6.yaml) | [Raw YAML](https://raw.githubusercontent.com/uiiu10/NixieSync/main/nix6.yaml)
 
 NixieSync keeps a [NIX labs NIX6](https://nixlabs.com.au/nix6/) clock on local time using an external ESP32-S3. The S3 gets network time over Wi-Fi, sets the clock over USB and reads it back to verify each sync. The clock stays sealed and runs its original firmware.
 
@@ -48,14 +48,14 @@ The S3 remembers the zone across restarts and handles daylight saving automatica
 
 ## Time and display settings
 
-Open the two panels under **Clock controls**. They read the current settings from the NIX6.
+Under **Clock controls**, these two panels share a draft and read the current settings from the NIX6.
 
 - **Time & Date** sets 12-hour or 24-hour time, day-first or month-first dates and the leading zero for single-digit hours.
 - **Display & Effects** lets you show just the time or briefly show the date, temperature or both every 30 seconds, one minute or five minutes. You can also choose Celsius or Fahrenheit, set the colon animation and adjust the button beep.
 
 **Apply Changes** saves edits from both panels in one operation and reads the settings back. **Discard** cancels the edits without writing to the clock. If someone changes a setting on the clock or in another tab while you edit, discard the draft and review the new values. If confirmation fails, check the displayed settings before trying again.
 
-The **12 hour** and **24 hour** shortcuts in the overview still apply immediately. They pause while you edit the panels. Network time continues to set the clock on its normal schedule. The dashboard follows the clock's hour format, leading zero and temperature unit. It uses your browser's locale for calendar text. Temporary display overrides and animations appear on the physical clock only.
+Change the hour format in **Time & Date** and select **Apply Changes**. The overview keeps **Sync now** and **Last verified sync**. Network time continues to set the clock on its normal schedule. The dashboard follows the clock's hour format, leading zero and temperature unit. It uses your browser's locale for calendar text. Temporary display overrides and animations appear on the physical clock only.
 
 ## Brightness and night mode
 
@@ -69,6 +69,18 @@ Open **Brightness & Night Mode** to read the saved settings. The NIX6 handles th
 **Apply Changes** saves only the groups you edited. The clock stores detection and autoscaling together, separately from the levels and LED dimming. The bridge verifies each group before continuing. If the second save fails, the first can still take effect. Check the message and reopen the panel before making further changes. **Discard** reloads the saved values.
 
 The sliders in **Display & backlight** are temporary overrides. Use **Restore automatic lighting** there to let the clock use the saved levels again.
+
+## LED colours
+
+Open **LED Colours** to read the saved profiles from the NIX6. The clock uses these settings when it switches screens.
+
+1. Move the red, green and blue sliders to mix one **Custom** colour. Each channel has 32 steps (0–31). The swatch and hex value preview the colour in your browser only.
+2. For **Time**, **Date** and **Temperature**, choose Red, Green, Blue, Yellow, Cyan, Magenta, White or Custom. Each screen has its own brightness (0–31). Changing Custom affects every screen assigned to it.
+3. Select **Apply Changes** to save, or **Discard** to reload the clock’s values. Opening the panel and previewing edits leave the clock untouched.
+
+The bridge checks the clock again before saving. It rejects stale edits, skips unchanged settings and combines colour and screen changes into one USB write. It then reads back the profiles and checks that other settings, including night mode, stayed intact. If confirmation fails, review the values or select **Read again**. The bridge never retries the write automatically.
+
+**Display & backlight** and the Home Assistant **RGB Backlight** light control the current output temporarily. Use **Restore automatic lighting** to see the saved profiles again. Night dimming and ambient light can affect the visible result. Colour cycling remains outside this editor.
 
 ## Sync schedule
 
@@ -117,6 +129,12 @@ NixieSync is an independent project. The [NIX labs NIX+ source](https://github.c
 The ESP32-S3 build has been tested with ESPHome 2026.11.2, simulated USB responses and a browser. Both v3.3.2 brightness tests passed on a physical NIX6. RGB brightness held its setting on the dashboard and in Home Assistant. The tube slider held the selected level throughout the fade while the estimated level tracked the tubes.
 
 ## Changes
+
+### v3.7.0
+
+- Add **LED Colours** with a browser preview, one shared custom colour and separate palette and brightness settings for Time, Date and Temperature. Keep temporary RGB controls and automatic lighting independent.
+- Remove the immediate 12/24-hour shortcut from the overview. **Time & Date** retains **Apply Changes** and **Discard**.
+- Verified the ESP32-S3 build, simulated USB saves and failures, and desktop and mobile layouts. The device YAML, Home Assistant entities and sync schedule are unchanged. Physical verification on NIX6 C0 firmware v1.9 is pending.
 
 ### v3.6.0
 

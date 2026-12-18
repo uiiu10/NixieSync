@@ -28,6 +28,7 @@ struct Bridge : Plan {
     Lamps lamps{};
     AntiPoisoning::State anti{};
     NightMode::State night{};
+    LedColours::State colours{};
     char action[100] = "Waiting for the clock";
     char timer[56] = "No timer reply";
     char measure[70] = "Waiting for the clock";
@@ -48,6 +49,7 @@ struct Bridge : Plan {
 
   QueueHandle_t actions = nullptr;
   Request last_rgb{};
+  uint32_t last_colour_write = 0;
   int64_t tube_deadline = 0;
   int64_t sample_due = 0, lamps_due = 0, live_until = 0, ha_due = 0, light_check = 0;
   unsigned next_session = 0;
@@ -117,6 +119,8 @@ struct Bridge : Plan {
     status.details = DeviceDetails{};
     status.face = ClockDisplay{};
     status.night = NightMode::State{};
+    status.colours = LedColours::State{};
+    last_colour_write = 0;
     watch_until = face_due = power_due = 0;
     status.meter = Reading{};
     status.lamps = Lamps{};
@@ -129,7 +133,8 @@ struct Bridge : Plan {
     status.static_rgb31 = up && bus.firmware_code == 9;
     status.tube_target = -1;
     tube_deadline = 0;
-    status.session = ++next_session;
+    if (++next_session == 0) ++next_session;
+    status.session = next_session;
     status.live = false;
     live_until = ha_due = light_check = lamps_due = 0;
     for (auto &v : viewers) v = Viewer{};
@@ -254,25 +259,33 @@ struct Bridge : Plan {
       report_action(q,face.success,face.detail);
       return;
     }
-    if (q.op == NIGHT) {
-      auto &night = status.night;
-      if (NixUSB::ms() - q.at > 5000) {
-        night = NightMode::State{};
-        night.id = q.night.id;
-        night.result(false,"Request expired. No changes sent.");
-      } else {
-        uint8_t color[3]{};
-        if (last_rgb.on) {
-          color[0]=last_rgb.g; color[1]=last_rgb.r; color[2]=last_rgb.b;
-        }
-        night.execute(bus,q.night,status.session,blocked,last_rgb.op==RGB ? color : nullptr);
+    if (q.op == NIGHT || q.op == COLOURS) {
+      uint8_t color[3]{};
+      if (last_rgb.on) {
+        color[0]=last_rgb.g; color[1]=last_rgb.r; color[2]=last_rgb.b;
       }
-      if (blocked) clock_note("Option bytes changed. Writes paused until S3 restart");
-      if (q.night.action == 'A') {
-        recheck_lighting();
-        lamps_due = 0;
-        report_action(q,night.ok,night.message);
-      } else publish();
+      const uint8_t *manual = last_rgb.op==RGB ? color : nullptr;
+      const bool expired = NixUSB::ms() - q.at > 5000;
+      auto complete = [&](auto &state, const auto &cmd) {
+        if (expired) {
+          state = {};
+          state.id = cmd.id;
+          state.result(false,"Request expired. No changes sent.");
+        }
+        if (blocked) clock_note("Option bytes changed. Writes paused until S3 restart");
+        if (cmd.action == 'A') {
+          recheck_lighting();
+          lamps_due = 0;
+          report_action(q,state.ok,state.message);
+        } else publish();
+      };
+      if (q.op == COLOURS) {
+        if (!expired) status.colours.execute(bus,q.colours,status.session,blocked,last_colour_write,manual);
+        complete(status.colours,q.colours);
+      } else {
+        if (!expired) status.night.execute(bus,q.night,status.session,blocked,manual);
+        complete(status.night,q.night);
+      }
       return;
     }
     if (q.op == ANTI) {
@@ -526,6 +539,8 @@ struct Bridge : Plan {
     }
   }
   bool start(const char *name) {
+    // An old tab must not be able to reuse the first USB session after reboot.
+    next_session = esp_random();
     host = name;
     mailbox = xQueueCreate(1, sizeof(State));
     if (!mailbox) return false;

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "clock_display.h"
+#include "led_colours.h"
 
 namespace nixiesync {
 
@@ -74,19 +74,12 @@ struct NightMode : Protocol {
 
   // Keep the exact original bytes for a settings-only edit and readback.
   // Only the fields represented by Settings may change.
-  struct Snapshot {
-    uint8_t options[7]{}, presets[3]{}, led_options = 0, misc = 0;
+  struct Snapshot : LightingSnapshot {
     Settings values{};
 
     template<class USB> bool read(USB &bus) {
-      uint8_t p[NIX_FRAME];
-      if (!bus.read_command(NIX_READ,p) || p[0]!=NIX_READ || p[1] || !nix_valid_packet(p)) return false;
-      memcpy(options,p+9,7);
-      if (bus.gone || !bus.read_command(9,p) || p[0]!=9 || p[1] || !nix_valid_packet(p)) return false;
-      memcpy(presets,p+6,3);
-      misc = p[13];
-      led_options = p[16];
-      values.levels = p[10];
+      if (!LightingSnapshot::read(bus)) return false;
+      values.levels = levels;
       values.threshold = options[2];
       values.scheduled = (options[3] & options[4]) >> 7;
       values.start = std::min<uint8_t>(options[3] & 127, UNSET);
@@ -115,7 +108,7 @@ struct NightMode : Protocol {
       for (unsigned i=0; i<7; ++i) {
         if ((options[i]^before.options[i]) & ~(wanted.options[i]^before.options[i])) return true;
       }
-      return memcmp(presets,before.presets,3) || misc!=before.misc ||
+      return !(profile==before.profile) || misc!=before.misc ||
              led_options!=before.led_options ||
              ((values.levels^before.values.levels) & ~(wanted.values.levels^before.values.levels));
     }
@@ -215,7 +208,7 @@ struct NightMode : Protocol {
         wanted.values.levels = target.levels;
         uint8_t tx[NIX_FRAME]{};
         tx[0] = 8;
-        memcpy(tx+6,before.presets,3);
+        memcpy(tx+6,before.profile.screens,3);
         tx[10] = target.levels;
         tx[11] = 1;  // Save only display levels and night LED dimming.
         tx[16] = before.led_options;

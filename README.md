@@ -1,10 +1,10 @@
 # NixieSync
 
-**v3.7.0 · Development** | [Device configuration](nix6.yaml) | [Raw YAML](https://raw.githubusercontent.com/uiiu10/NixieSync/main/nix6.yaml)
+**v3.8.0 · Development** | [Device configuration](nix6.yaml) | [Raw YAML](https://raw.githubusercontent.com/uiiu10/NixieSync/main/nix6.yaml)
 
 NixieSync keeps a [NIX labs NIX6](https://nixlabs.com.au/nix6/) clock on local time using an external ESP32-S3. The S3 gets network time over Wi-Fi, sets the clock over USB and reads it back to verify each sync. The clock stays sealed and runs its original firmware.
 
-The S3 hosts a local dashboard for the tube display, RGB backlight, countdown timer, anti-poisoning, temperature and ambient light. You can close the browser after setup. Home Assistant is optional.
+The S3 hosts a local dashboard for the tube display, RGB backlight, weekly display schedule, countdown timer, anti-poisoning, temperature and ambient light. You can close the browser after setup. Home Assistant is optional.
 
 ## What you need
 
@@ -82,6 +82,18 @@ The bridge checks the clock again before saving. It rejects stale edits, skips u
 
 **Display & backlight** and the Home Assistant **RGB Backlight** light control the current output temporarily. Use **Restore automatic lighting** to see the saved profiles again. Night dimming and ambient light can affect the visible result. Colour cycling remains outside this editor.
 
+## On/Off Timer
+
+The NIX6 can switch its display on and off twice a day. It runs the saved schedule on its own local clock, even when the dashboard is closed. The countdown timer and the S3’s time sync schedule are independent.
+
+1. Open **On/Off Timer** to read the saved week. Choose a day from **Sun** to **Sat**.
+2. Enable **Timer A** or **Timer B** and choose different on and off times in 15-minute steps. To remove a timer, switch it off. Midnight is a valid time.
+3. Switch days to edit more timers. A dot marks each day with unsaved changes.
+4. Under **Behaviour after power loss**, choose **Always on** to start with the display on or **Restore previous state** to resume its last state.
+5. **Apply Changes** saves the entire week and power setting together. **Discard** reloads both from the clock.
+
+Before saving, the bridge checks for changes made elsewhere and preserves the clock’s USB sleep and wake options, anti-poisoning preferences and automatic brightness settings. It skips unchanged schedules, sends at most one write and checks the result against a fresh read. If a save cannot be confirmed, review the returned values or select **Read again**. The bridge never retries a save automatically.
+
 ## Sync schedule
 
 The default schedule runs five seconds after the start of each local hour. To change it, edit these existing values in [nix6.yaml](nix6.yaml) and reinstall.
@@ -129,6 +141,12 @@ NixieSync is an independent project. The [NIX labs NIX+ source](https://github.c
 The ESP32-S3 build has been tested with ESPHome 2026.11.2, simulated USB responses and a browser. Both v3.3.2 brightness tests passed on a physical NIX6. RGB brightness held its setting on the dashboard and in Home Assistant. The tube slider held the selected level throughout the fade while the estimated level tracked the tubes.
 
 ## Changes
+
+### v3.8.0
+
+- Add **On/Off Timer** with two independent timers per day, quarter-hour times and a display setting for power recovery.
+- Edit the whole week in one draft. Check for stale changes, preserve unrelated options and verify the saved schedule.
+- Keep the device YAML, Home Assistant entities and time sync behaviour unchanged. Tested with an ESP32-S3 build, simulated USB responses and desktop and mobile browsers. Physical verification on NIX6 C0 firmware v1.9 is pending.
 
 ### v3.7.0
 

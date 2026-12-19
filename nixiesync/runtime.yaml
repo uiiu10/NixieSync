@@ -38,7 +38,7 @@ interval:
           if (!started) {
             started = true;
             id(ntp_host_name).publish_state("${ntp_server}");
-            id(bridge_version).publish_state("3.7.0 (dev)");
+            id(bridge_version).publish_state("3.8.0 (dev)");
             link.status.anti.stop_pending = id(anti_stop_pending);
             SavedZone saved{};
             if (zone_store.load(&saved) && saved.name[sizeof(saved.name)-1] == 0)
@@ -108,6 +108,18 @@ interval:
                 return;
               }
               q.session = display.session;
+              if (name[0] == 'W') {
+                q.op = C::WEEKLY;
+                if (!q.weekly.parse(name)) return;
+                if (display.connected && link.submit(q)) return;
+                OnOffTimer::State failure;
+                failure.id = q.weekly.id;
+                failure.result(false, "Bridge unavailable. No changes sent.");
+                char message[224];
+                failure.format(message,sizeof(message),display.session);
+                id(weekly_reply).publish_state(message);
+                return;
+              }
               if (name[0] == 'L' && (name[1] == 'A' || name[1] == 'R')) {
                 q.op = C::COLOURS;
                 if (!q.colours.parse(name)) return;
@@ -241,6 +253,11 @@ interval:
             incoming.face.json(face, sizeof(face), incoming.session,
                                power.known ? int(power.awake) : -1, power.blanked);
             update(id(clock_display),incoming.connected ? face : "");
+            if (session_changed || incoming.weekly.id != display.weekly.id) {
+              char message[224];
+              incoming.weekly.format(message,sizeof(message),incoming.session);
+              update(id(weekly_reply),message);
+            }
             if (session_changed || incoming.colours.id != display.colours.id) {
               char message[200];
               incoming.colours.format(message,sizeof(message),incoming.session);

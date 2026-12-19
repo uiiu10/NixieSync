@@ -29,6 +29,7 @@ struct Bridge : Plan {
     AntiPoisoning::State anti{};
     NightMode::State night{};
     LedColours::State colours{};
+    OnOffTimer::State weekly{};
     char action[100] = "Waiting for the clock";
     char timer[56] = "No timer reply";
     char measure[70] = "Waiting for the clock";
@@ -49,7 +50,7 @@ struct Bridge : Plan {
 
   QueueHandle_t actions = nullptr;
   Request last_rgb{};
-  uint32_t last_colour_write = 0;
+  uint32_t last_colour_write = 0, last_weekly_write = 0;
   int64_t tube_deadline = 0;
   int64_t sample_due = 0, lamps_due = 0, live_until = 0, ha_due = 0, light_check = 0;
   unsigned next_session = 0;
@@ -120,7 +121,8 @@ struct Bridge : Plan {
     status.face = ClockDisplay{};
     status.night = NightMode::State{};
     status.colours = LedColours::State{};
-    last_colour_write = 0;
+    status.weekly = OnOffTimer::State{};
+    last_colour_write = last_weekly_write = 0;
     watch_until = face_due = power_due = 0;
     status.meter = Reading{};
     status.lamps = Lamps{};
@@ -259,7 +261,7 @@ struct Bridge : Plan {
       report_action(q,face.success,face.detail);
       return;
     }
-    if (q.op == NIGHT || q.op == COLOURS) {
+    if (q.op == NIGHT || q.op == COLOURS || q.op == WEEKLY) {
       uint8_t color[3]{};
       if (last_rgb.on) {
         color[0]=last_rgb.g; color[1]=last_rgb.r; color[2]=last_rgb.b;
@@ -274,12 +276,17 @@ struct Bridge : Plan {
         }
         if (blocked) clock_note("Option bytes changed. Writes paused until S3 restart");
         if (cmd.action == 'A') {
-          recheck_lighting();
-          lamps_due = 0;
+          if (q.op != WEEKLY) {
+            recheck_lighting();
+            lamps_due = 0;
+          }
           report_action(q,state.ok,state.message);
         } else publish();
       };
-      if (q.op == COLOURS) {
+      if (q.op == WEEKLY) {
+        if (!expired) status.weekly.execute(bus,q.weekly,status.session,blocked,last_weekly_write);
+        complete(status.weekly,q.weekly);
+      } else if (q.op == COLOURS) {
         if (!expired) status.colours.execute(bus,q.colours,status.session,blocked,last_colour_write,manual);
         complete(status.colours,q.colours);
       } else {

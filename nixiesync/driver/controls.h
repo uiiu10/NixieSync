@@ -6,6 +6,7 @@
 #include "anti_poisoning.h"
 #include "led_colours.h"
 #include "night_mode.h"
+#include "on_off_timer.h"
 #include <string>
 
 namespace nixiesync {
@@ -14,7 +15,7 @@ namespace nixiesync {
 // References for field positions: NIX labs nix_plus a3ceed6 and 4581371.
 struct Controls : Protocol {
   enum Op : uint8_t { NONE, TUBES, RGB, AUTO, DATE, TEMP, SHOW, CLEAR,
-                      START, PAUSE, RESUME, STOP, BEEP, FORMAT, SAMPLE, LIVE, VIEW, ANTI, NIGHT, COLOURS };
+                      START, PAUSE, RESUME, STOP, BEEP, FORMAT, SAMPLE, LIVE, VIEW, ANTI, NIGHT, COLOURS, WEEKLY };
   struct Request {
     Op op = NONE;
     FormatRequest format{};
@@ -26,6 +27,7 @@ struct Controls : Protocol {
     AntiPoisoning::Command anti{};
     NightMode::Command night{};
     LedColours::Command colours{};
+    OnOffTimer::Command weekly{};
     uint8_t digits[6]{};
     uint8_t dot = 0, duration = 0;
     bool on = false;
@@ -83,6 +85,7 @@ struct Controls : Protocol {
       case BEEP: return "Buzzer";
       case SAMPLE: return "Refresh";
       case LIVE: return "Live readings";
+      case WEEKLY: return "On/Off Timer";
       case COLOURS: return "LED colours";
       case NIGHT: return "Brightness and night mode";
       case ANTI: return "Anti-poisoning";

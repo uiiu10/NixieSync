@@ -38,6 +38,8 @@ const entities = {
   auto: "button/Restore automatic lighting",
   coloursCommand: "text/LED colours command",
   coloursReply: "text_sensor/LED colours reply",
+  weeklyCommand: "text/Weekly timer command",
+  weeklyReply: "text_sensor/Weekly timer reply",
   nightCommand: "text/Night settings command",
   nightReply: "text_sensor/Night settings reply",
   antiCommand: "text/Anti-poisoning command",
@@ -194,10 +196,10 @@ function choiceMenu(id,label,options) {
       ${options.map((text,i) => `<option value="${i}">${text}</option>`).join("")}
     </select></div>`;
 }
-function nightTime(id,label) {
+function timeChoice(id,label,placeholder = "Choose a time") {
   const slots = Array.from({length:96},(_,i) =>
     String(Math.floor(i/4)).padStart(2,"0") + ":" + String(i%4*15).padStart(2,"0"));
-  return `<div>${choiceMenu(id,label,[...slots,"Choose a time"])}</div>`;
+  return `<div>${choiceMenu(id,label,[...slots,placeholder])}</div>`;
 }
 const channels = ["Red","Green","Blue"];
 const screens = ["Time","Date","Temperature"];
@@ -271,7 +273,7 @@ const nightPanel = `
             ${range("night-threshold","Night threshold",255)}
           </div>
           <div id="night-schedule" hidden>
-            ${nightTime("night-start","Night starts at")}${nightTime("night-end","Night ends at")}
+            ${timeChoice("night-start","Night starts at")}${timeChoice("night-end","Night ends at")}
             <small>Uses the clock’s local time in 15-minute steps.</small>
           </div>
         </div>
@@ -291,6 +293,45 @@ const nightPanel = `
         <div class="actions" id="night-actions" hidden>
           <button type="button" class="button quiet" id="night-discard">Discard</button>
           <button type="button" class="button primary" id="night-apply">Apply Changes</button>
+        </div>
+      </div>
+    </div>
+  </details>`;
+
+const weekdays = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+const weeklyPanel = `
+  <details id="on-off-timer" class="panel pref-panel">
+    <summary>
+      <span class="panel-icon">${icon("timer")}</span><h3>On/Off Timer</h3><span class="chev" aria-hidden="true"></span>
+      <span class="anti-description">Choose when the display turns on and off, up to twice each day.</span>
+    </summary>
+    <div class="panel-body">
+      <div id="weekly-fields" hidden>
+        <div class="anti-row">${choiceMenu("weekly-power","Behaviour after power loss",["Always on","Restore previous state"])}</div>
+        <div class="anti-row weekly-schedule">
+          <div id="weekly-days" role="tablist" aria-label="Day of the week">
+            ${weekdays.map((day,i) => `<button type="button" role="tab" id="weekly-day-${i}"
+              aria-label="${day}" aria-controls="weekly-day" disabled>${day.slice(0,3)}</button>`).join("")}
+          </div>
+          <div id="weekly-day" role="tabpanel">
+            ${["A","B"].map((name,i) => `
+              <div class="weekly-timer" role="group" aria-label="Timer ${name}">
+                ${toggle("weekly-enabled-"+i,"Timer "+name)}
+                <div class="weekly-times" id="weekly-times-${i}" hidden>
+                  ${timeChoice("weekly-on-"+i,"Turn on","Set time")}
+                  ${timeChoice("weekly-off-"+i,"Turn off","Set time")}
+                </div>
+              </div>`).join("")}
+          </div>
+          <small>Times use the clock’s local time in 15-minute steps.</small>
+        </div>
+      </div>
+      <div class="panel-foot" id="weekly-footer">
+        <span id="weekly-status" role="status"></span>
+        <button type="button" class="button quiet" id="weekly-retry" hidden>Read again</button>
+        <div class="actions" id="weekly-actions" hidden>
+          <button type="button" class="button quiet" id="weekly-discard">Discard</button>
+          <button type="button" class="button primary" id="weekly-apply">Apply Changes</button>
         </div>
       </div>
     </div>
@@ -418,6 +459,7 @@ document.querySelector("esp-app").innerHTML = `
     ${coloursPanel}
     ${panel("lighting","lamp","Display & backlight","p-lighting",lighting,true)}
     ${antiPanel}
+    ${weeklyPanel}
     ${panel("override","digits","Display override","p-override",overrides)}
     ${panel("countdown","timer","Countdown & buzzer","p-timer",countdown)}
     <div class="last-action"><span>Last clock action</span><output data-value="receipt">—</output></div>
@@ -530,6 +572,174 @@ const usbReady = () => connected && raw("usb") === true;
 function requestId() {
   return (crypto.getRandomValues(new Uint32Array(1))[0] || 1).toString(16).padStart(8,"0");
 }
+
+// One draft for the entire week. Day changes are local, including when one
+// of the two timers is still incomplete. Slot 96 means no time is set.
+const weekTabs = [...$("weekly-days").querySelectorAll("button")];
+const weekFields = [...$("weekly-fields").querySelectorAll("button,input,select")];
+let weekDay = 0, weekBase = "", weekSession = "", weekPending = null;
+let weekTimers = [], weekConflict = false, weekMessage = "", weekError = false;
+const validWeek = s => typeof s === "string" && /^[01](?:[0-8]\d|9[0-6]){28}$/.test(s);
+function loadWeek(values) {
+  weekBase = values;
+  $("weekly-power").value = values[0];
+  weekTimers = Array.from({length:14},(_,i) => {
+    const pair = values.slice(1+4*i,5+4*i);
+    return {enabled:pair !== "9696",on:+pair.slice(0,2),off:+pair.slice(2)};
+  });
+}
+function weekEdit() {
+  let values = $("weekly-power").value, issue = "";
+  const days = new Set();
+  for (const [i,timer] of weekTimers.entries()) {
+    const {enabled,on,off} = timer;
+    const original = weekBase.slice(1+4*i,5+4*i);
+    const pair = enabled ? String(on).padStart(2,"0") + String(off).padStart(2,"0") : "9696";
+    values += pair;
+    if (pair === original && enabled === (original !== "9696")) continue;
+    const day = Math.floor(i/2);
+    days.add(day);
+    if (enabled && !issue) {
+      const name = weekdays[day] + " timer " + (i%2 ? "B" : "A");
+      if (on === 96 || off === 96) issue = "Choose both times for " + name + ".";
+      else if (on === off) issue = "Choose different on and off times for " + name + ".";
+    }
+  }
+  return {values,days,issue,dirty:!!weekBase && (days.size > 0 || values !== weekBase)};
+}
+function renderWeekly() {
+  const known = usbReady() && !!weekBase;
+  const ready = known && !busy && !weekPending;
+  const {days,dirty,issue} = weekEdit();
+  $("weekly-fields").hidden = !known;
+  for (const field of weekFields) field.disabled = !ready;
+  if (known) {
+    for (const [i,tab] of weekTabs.entries()) {
+      tab.tabIndex = i === weekDay ? 0 : -1;
+      tab.setAttribute("aria-selected",String(i === weekDay));
+      tab.setAttribute("aria-label",weekdays[i] + (days.has(i) ? ", edited" : ""));
+      tab.dataset.edited = String(days.has(i));
+    }
+    $("weekly-day").setAttribute("aria-labelledby",weekTabs[weekDay].id);
+    for (let i=0; i<2; i++) {
+      const timer = weekTimers[2*weekDay+i];
+      $("weekly-enabled-"+i).checked = timer.enabled;
+      $("weekly-times-"+i).hidden = !timer.enabled;
+      $("weekly-on-"+i).value = timer.on;
+      $("weekly-off-"+i).value = timer.off;
+    }
+  }
+  $("weekly-actions").hidden = !(dirty || weekConflict);
+  $("weekly-apply").disabled = !ready || !dirty || !!issue || weekConflict;
+  $("weekly-discard").disabled = !!weekPending || !usbReady();
+  $("weekly-retry").hidden = !usbReady() || known || !!weekPending;
+  const status = !usbReady() ? "Waiting for the clock" :
+    weekPending ? (weekPending.action === "R" ? "Reading schedule…" : "Saving and verifying…") :
+    weekConflict ? "Schedule changed in another tab. Discard your edits to reload." :
+    issue || weekMessage || (dirty ? "Apply saves all changes for the week." : "");
+  $("weekly-status").dataset.error = String(weekConflict || !!issue || weekError);
+  put($("weekly-status"),status);
+  $("weekly-footer").hidden = known && !dirty && !status;
+}
+function resetWeekly(message = "") {
+  clearTimeout(weekPending?.timer);
+  weekPending = null;
+  weekBase = weekSession = "";
+  weekTimers = [];
+  weekConflict = false;
+  weekMessage = message;
+  weekError = !!message;
+  renderWeekly();
+}
+function sendWeekly(action) {
+  if (!usbReady() || weekPending) return;
+  const id = requestId();
+  let value = "W" + action + id;
+  const {values,issue,dirty} = weekEdit();
+  if (action === "R") {
+    resetWeekly();
+  } else {
+    if (action !== "A" || busy || weekConflict || !dirty || issue || !weekSession || !validWeek(values)) return;
+    value += weekSession + weekBase + values;
+  }
+  const fail = () => {
+    if (weekPending?.id === id) resetWeekly("No confirmed reply. Read again to check the schedule.");
+  };
+  weekPending = {id,action,values,timer:setTimeout(fail,15000)};
+  renderWeekly();
+  // Keep the full baseline and draft out of the URI and Digest header.
+  request("weeklyCommand","set",new URLSearchParams({value}),generation).catch(fail);
+}
+function acceptWeekly(value) {
+  if (!usbReady()) return;
+  let data;
+  try { data = JSON.parse(value); } catch { return; }
+  const token = s => typeof s === "string" && /^[0-9a-f]{8}$/.test(s) && s !== "00000000";
+  if (!data || !token(data.id) || !token(data.session) || ![0,1].includes(data.ok) ||
+      typeof data.message !== "string" || (data.values !== "" && !validWeek(data.values))) return;
+  if (weekPending?.id !== data.id) {
+    if (weekPending || !weekBase || data.session !== weekSession || !data.values || data.values === weekBase) return;
+    if (weekEdit().dirty || weekConflict) {
+      weekConflict = true;
+      renderWeekly();
+      return;
+    }
+    weekMessage = "Updated from the clock.";
+    weekError = false;
+  } else {
+    const {action,values} = weekPending;
+    if (action === "A" && data.session !== weekSession) {
+      resetWeekly("Clock connection changed. Read the schedule again.");
+      return;
+    }
+    clearTimeout(weekPending.timer);
+    weekPending = null;
+    if (!data.values) {
+      resetWeekly(data.message || "Schedule unavailable. Read again to check the clock.");
+      return;
+    }
+    weekMessage = data.message;
+    weekError = !data.ok;
+    if (data.ok && action === "A" && values !== data.values) {
+      weekMessage = "Schedule could not be verified. Check the clock.";
+      weekError = true;
+    }
+  }
+  weekSession = data.session;
+  loadWeek(data.values);
+  weekConflict = false;
+  renderWeekly();
+}
+function openWeekly() {
+  if ($("on-off-timer").open && usbReady() && !weekPending && !weekEdit().dirty) sendWeekly("R");
+}
+$("on-off-timer").addEventListener("toggle",openWeekly);
+$("weekly-retry").addEventListener("click",() => sendWeekly("R"));
+$("weekly-discard").addEventListener("click",() => sendWeekly("R"));
+$("weekly-apply").addEventListener("click",() => sendWeekly("A"));
+for (const [day,tab] of weekTabs.entries()) {
+  tab.addEventListener("click",() => { weekDay = day; renderWeekly(); });
+  tab.addEventListener("keydown",event => {
+    const next = {ArrowLeft:(day+6)%7,ArrowRight:(day+1)%7,Home:0,End:6}[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    weekDay = next;
+    renderWeekly();
+    weekTabs[next].focus();
+  });
+}
+$("weekly-fields").addEventListener("change",() => {
+  if (!weekBase || weekPending) return;
+  for (let i=0; i<2; i++) {
+    const timer = weekTimers[2*weekDay+i];
+    timer.enabled = $("weekly-enabled-"+i).checked;
+    timer.on = +$("weekly-on-"+i).value;
+    timer.off = +$("weekly-off-"+i).value;
+  }
+  weekError = false;
+  weekMessage = "";
+  renderWeekly();
+});
 
 // The preview is entirely local. Never source a profile from the live RGB light.
 const colourFields = [...$("colours-fields").querySelectorAll("input,select")];
@@ -1227,6 +1437,10 @@ function receiveClock(value) {
   }
   if (draft && draft.session !== data.session) draft = null;
   clock = data;
+  if (weekSession && weekSession !== data.session) {
+    resetWeekly();
+    openWeekly();
+  }
   if (colourSession && colourSession !== data.session) {
     resetColours();
     openColours();
@@ -1395,6 +1609,7 @@ function renderEnabled() {
   renderAnti();
   renderNight();
   renderColours();
+  renderWeekly();
   $("high-speed").disabled = !ready;
   for (const node of document.querySelectorAll("[data-cmd]")) {
     const key = node.dataset.cmd;
@@ -1439,6 +1654,7 @@ function receive(obj) {
     renderDevice();
     return;
   }
+  if (key === "weeklyReply") { acceptWeekly(obj.value); return; }
   if (key === "coloursReply") { acceptColours(obj.value); return; }
   if (key === "nightReply") { acceptNight(obj.value); return; }
   if (key === "antiReply") { acceptAnti(obj.value); return; }
@@ -1453,8 +1669,8 @@ function receive(obj) {
   if (key === "usb") {
     if (obj.value && !previous?.value) watchClock();
     if (!obj.value) clearClock();
-    if (obj.value === false) { deviceInfo = null; setSample(null); resetAnti(); resetNight(); resetColours(); }
-    else if (!previous?.value) { openAnti(); openNight(); openColours(); }
+    if (obj.value === false) { deviceInfo = null; setSample(null); resetAnti(); resetNight(); resetColours(); resetWeekly(); }
+    else if (!previous?.value) { openAnti(); openNight(); openColours(); openWeekly(); }
     checkPanel();
     if (previous?.value === true && obj.value === false) {
       generation++;
@@ -1486,6 +1702,7 @@ function clearRemote() {
   resetAnti();
   resetNight();
   resetColours();
+  resetWeekly();
   changingRange.clear();
   redraw();
 }
@@ -1523,7 +1740,11 @@ async function request(key, action, params, session) {
   const abort = new AbortController();
   const timeout = setTimeout(() => abort.abort(),4500);
   try {
-    const reply = await fetch(entityURL(key,action,params), {method:action ? "POST" : "GET", cache:"no-store", credentials:"same-origin", keepalive:key === "view", signal:abort.signal});
+    const body = params instanceof URLSearchParams ? params : undefined;
+    const reply = await fetch(entityURL(key,action,body ? {} : params), {
+      method:action ? "POST" : "GET", body, cache:"no-store", credentials:"same-origin",
+      keepalive:key === "view", signal:abort.signal
+    });
     if (!reply.ok) throw Error(`Bridge returned HTTP ${reply.status} for ${entities[key].split("/")[1]}.`);
     if (action) return;
     return await reply.json();
